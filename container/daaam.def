@@ -60,6 +60,15 @@ From: osrf/ros:jazzy-desktop
     # Limit parallel compile jobs per package: GTSAM needs ~1-2 GB RAM per compiler process.
     export MAKEFLAGS="-j16"
 
+    # pip's resolver backtracked for hours on DAAAM's unpinned requirements (langchain*,
+    # langgraph, google-genai, cvxpy, scipy, with numpy<2). Pre-install them with uv, which
+    # resolves in seconds or fails fast naming the conflict; install.sh's own
+    # `pip install -r requirements.txt` then finds everything already satisfied.
+    # unsafe-best-match = pip's behaviour with --extra-index-url (PyTorch index + PyPI).
+    pip install uv
+    uv pip install --system --break-system-packages --index-strategy unsafe-best-match \
+        --constraint /opt/pip-constraints.txt -r /opt/ros2_ws/src/daaam/requirements.txt
+
     set +u; source /opt/ros/jazzy/setup.bash; set -u
     rosdep update --rosdistro jazzy || true
     cd /opt/ros2_ws/src
