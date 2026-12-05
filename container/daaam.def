@@ -47,6 +47,16 @@ From: osrf/ros:jazzy-desktop
     apt-get install -y --no-install-recommends git wget curl ca-certificates \
         python3-pip python3-dev build-essential tmux
 
+    # Upstream drift fix 1: packages.yaml builds vision_opencv from `rolling`, which now needs
+    # C++20 and newer sensor_msgs than Jazzy has (cv_bridge fails: std::endian, enc::NV12).
+    # Pre-clone the jazzy branch; install.sh's `vcs import --skip-existing` then leaves it alone.
+    git clone -b jazzy https://github.com/ros-perception/vision_opencv.git /opt/ros2_ws/src/vision_opencv
+
+    # Upstream drift fix 2: khronos' CMakeLists needs small_gicp but its package.xml doesn't
+    # declare it, so colcon never puts small_gicp on khronos' CMAKE_PREFIX_PATH.
+    # small_gicp has no deps and builds in seconds, long before khronos (which waits for hydra).
+    export small_gicp_ROOT=/opt/ros2_ws/install/small_gicp
+
     # Limit parallel compile jobs per package: GTSAM needs ~1-2 GB RAM per compiler process.
     export MAKEFLAGS="-j16"
 
