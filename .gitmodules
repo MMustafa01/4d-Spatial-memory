@@ -1,0 +1,3 @@
+[submodule "DAAAM"]
+	path = DAAAM
+	url = git@github.com:MMustafa01/DAAAM.git
