@@ -99,6 +99,13 @@ echo
 # --- 4. Depth estimation ---
 OUT=$CODA_ROOT/3d_raw_estimated/cam0/$SEQ
 N_IN=$(find "$CODA_ROOT/2d_rect/cam0/$SEQ" -name '*.png' | wc -l)
+# A previous job may have been killed by its time limit while writing a PNG; the script
+# would skip that file as done. Drop the newest one (costs one frame, ~3 s).
+NEWEST=$(ls -t "$OUT"/*.png 2>/dev/null | head -1 || true)
+if [ -n "$NEWEST" ]; then
+    echo "removing newest depth map (may be cut off by an earlier time limit): $(basename "$NEWEST")"
+    rm -f "$NEWEST"
+fi
 echo "input frames: $N_IN, already done: $(find "$OUT" -name '*.png' 2>/dev/null | wc -l)"
 START=$(date +%s)
 # PYTHONPATH puts FoundationStereo's own core/ first: the script only appends its repo to
@@ -109,6 +116,14 @@ run bash -c "cd '$FS_DIR' && PYTHONPATH='$FS_DIR' '$VENV/bin/python' scripts/run
 echo "depth estimation took $(( ($(date +%s) - START) / 60 )) min"
 
 # --- 5. Check and record ---
+# Every depth map must decode; unreadable ones are deleted so a resubmission redoes them.
+N_BAD=$(run python3 -c "
+import cv2, glob, os, sys
+bad = [f for f in glob.glob(sys.argv[1] + '/*.png') if cv2.imread(f, cv2.IMREAD_UNCHANGED) is None]
+for f in bad:
+    print('unreadable, deleted:', f, file=sys.stderr); os.remove(f)
+print(len(bad))" "$OUT")
+echo "unreadable depth maps: $N_BAD"
 N_OUT=$(find "$OUT" -name '*.png' | wc -l)
 echo "depth maps: $N_OUT of $N_IN"
 {
@@ -118,7 +133,7 @@ echo "depth maps: $N_OUT of $N_IN"
     echo "code:       $FS_REPO @ $FS_COMMIT"
     echo "checkpoint: 11-33-40/model_best_bp2.pth, sha256 $(sha256sum "$CKPT" | cut -d' ' -f1)"
     echo "xformers:   disabled"
-    echo "frames:     $N_OUT of $N_IN"
+    echo "frames:     $N_OUT of $N_IN (all decode)"
 } > "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt"
 cat "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt"
 [ "$N_OUT" -eq "$N_IN" ] || { echo "ERROR: not all frames have depth; resubmit to continue"; exit 1; }
