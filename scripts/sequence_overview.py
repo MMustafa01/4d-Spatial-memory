@@ -3,7 +3,9 @@
 
 Runs inside the DAAAM image (numpy, scipy, opencv, matplotlib); see slurm/sequence_overview.sbatch.
 Reads only cam0 images, poses/dense_global (fallback dense) and timestamps, like DAAAM-ROS's
-CODa dataloader. Writes to --out:
+CODa dataloader. The cam0 folder may be thinned (e.g. only even frames, from
+coda_remote_extract.py --every 2): only frames used by the video and contact sheet need images.
+Writes to --out:
 
   overview.mp4     cam0 video with frame number, time, speed, turn rate and a trajectory inset
   trajectory.png   top-down path coloured by frame, labels every --label-every frames, revisits
@@ -90,6 +92,8 @@ def segments(mask):
 
 def read_small(args):
     path, width = args
+    if path is None:                                       # frame not extracted
+        return None
     img = cv2.imread(str(path), cv2.IMREAD_REDUCED_COLOR_2)   # decodes at half size: faster
     if img is None:
         return None
@@ -144,10 +148,10 @@ def plot_signals(out, t, speed, ang, revisit_of, label_every):
     plt.close(fig)
 
 
-def contact_sheet(out, images, every, pool):
-    idx = list(range(0, len(images), every))
-    thumbs = pool.map(read_small, [(images[i], 306) for i in idx])
-    th, tw = thumbs[0].shape[:2]
+def contact_sheet(out, images, n, every, pool):
+    idx = list(range(0, n, every))
+    thumbs = pool.map(read_small, [(images.get(i), 306) for i in idx])
+    th, tw = next(im for im in thumbs if im is not None).shape[:2]
     cols = 7
     rows = (len(idx) + cols - 1) // cols
     sheet = np.full((rows * (th + 4), cols * (tw + 4), 3), 255, np.uint8)
@@ -162,8 +166,8 @@ def contact_sheet(out, images, every, pool):
 
 
 def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool):
-    frames = list(range(0, len(images), a.video_stride))
-    first = read_small((images[0], a.video_width))
+    frames = list(range(0, len(t), a.video_stride))
+    first = read_small((images[min(images)], a.video_width))
     H, W = first.shape[:2]
     S = H                                              # square trajectory inset, same height
     lo, hi = xyz[:, :2].min(0), xyz[:, :2].max(0)
@@ -176,7 +180,7 @@ def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool):
     cv2.polylines(base, [path], False, (90, 90, 90), 1, cv2.LINE_AA)
 
     vw = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), a.video_fps, (W + S, H))
-    jobs = [(images[i], a.video_width) for i in frames]
+    jobs = [(images.get(i), a.video_width) for i in frames]
     for i, img in zip(frames, pool.imap(read_small, jobs, chunksize=8)):
         canvas = np.zeros((H, W + S, 3), np.uint8)
         if img is not None:
@@ -206,11 +210,17 @@ def main():
     a = parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     img_dir = a.coda_root / "2d_rect" / "cam0" / a.seq
-    images = sorted(img_dir.glob("*.png"), key=lambda p: int(p.stem.split("_")[-1]))
+    # frame index -> path; file names end in _<frame>.png, frame = row in the pose file
+    images = {int(p.stem.split("_")[-1]): p for p in img_dir.glob("*.png")}
     pose_file, t, xyz, yaw, speed, ang = load_motion(a.coda_root, a.seq, a.smooth)
-    assert len(images) == len(t), f"{len(images)} images vs {len(t)} poses"
+    assert images and max(images) < len(t), f"image frames up to {max(images, default=None)}, {len(t)} poses"
+    needed = set(range(0, len(t), a.video_stride)) | set(range(0, len(t), a.sheet_every))
+    missing = sorted(needed - images.keys())
+    print(f"{len(images)} cam0 images for {len(t)} poses; {len(missing)} frames needed but missing"
+          + (f" (first: {missing[:5]})" if missing else ""))
+    assert len(missing) <= 0.01 * len(needed), "too many missing images (wrong --video-stride for a thinned folder?)"
     revisit_of = find_revisits(t, xyz, a.revisit_radius_m, a.revisit_gap_s)
-    print(f"{len(images)} frames, {t[-1] - t[0]:.0f} s, poses from {pose_file}")
+    print(f"{len(t)} frames, {t[-1] - t[0]:.0f} s, poses from {pose_file}")
     print(f"path length {np.sum(np.linalg.norm(np.diff(xyz, axis=0), axis=1)):.0f} m, "
           f"median speed {np.median(speed):.2f} m/s")
 
@@ -230,7 +240,7 @@ def main():
     plot_trajectory(a.out / "trajectory.png", xyz, revisit_of, a.label_every)
     plot_signals(a.out / "signals.png", t, speed, ang, revisit_of, a.label_every)
     with Pool(a.workers) as pool:
-        contact_sheet(a.out / "contact_sheet.png", images, a.sheet_every, pool)
+        contact_sheet(a.out / "contact_sheet.png", images, len(t), a.sheet_every, pool)
         n = make_video(a.out / "overview.mp4", images, t, xyz, yaw, speed, ang, revisit_of, a, pool)
     print(f"video: {n} frames at {a.video_fps} fps = {n / a.video_fps / 60:.1f} min "
           f"({a.video_stride * a.video_fps / 10:.0f}x real time)")
