@@ -28,7 +28,10 @@ From: osrf/ros:jazzy-desktop
     # DAAAM pins TensorRT in INSTALL.md but requirements.txt allows any 10.x.
     # A constraints file makes every pip call resolve to the pinned version.
     # Never install bare `tensorrt` / `nvidia-tensorrt` (pulls CUDA 13).
-    echo "tensorrt-cu12==10.13.3.9" > /opt/pip-constraints.txt
+    # pyarrow<26: requirements.txt keeps numpy<2 but leaves rerun-sdk unpinned; rerun-sdk 0.45 +
+    # pyarrow 26 (needs numpy 2) refuse to import, which killed the CODa dataloader (7 Dec 2026).
+    # rerun-sdk's own [numpy1] extra uses the same bound.
+    printf '%s\n' "tensorrt-cu12==10.13.3.9" "pyarrow<26" > /opt/pip-constraints.txt
     export PIP_CONSTRAINT=/opt/pip-constraints.txt
 
     # install.sh calls `sudo`; under Apptainer's fakeroot we already act as root,
@@ -109,6 +112,8 @@ From: osrf/ros:jazzy-desktop
 
 %test
     python3 -c "import torch, daaam, spark_dsg; print('torch', torch.__version__)"
+    # Runtime imports of the ROS nodes: a version clash here fails the build, not a GPU job.
+    python3 -c "import numpy, pyarrow, rerun, open_clip, sentence_transformers, ultralytics; print('numpy', numpy.__version__, '| pyarrow', pyarrow.__version__, '| rerun', rerun.__version__)"
     pip show tensorrt-cu12 | grep -E "^(Name|Version)"
     ros2 pkg prefix daaam_ros
     ros2 pkg prefix hydra_ros
