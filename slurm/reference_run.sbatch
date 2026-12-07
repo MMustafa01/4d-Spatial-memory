@@ -4,13 +4,16 @@
 #SBATCH --gres=gpu:a40:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=96G
-#SBATCH --time=04:00:00
+#SBATCH --time=01:30:00
 #SBATCH --dependency=singleton
 #SBATCH --output=logs/%x-%j.out
 #
 # Reference run: unmodified DAAAM (the image's copy, commit in build_info) on one CODa
 # sequence, headless. The ROS part is scripts/reference_run_inner.sh, run inside the image.
-# Needs: image, engines (export_engines.sbatch), CODa + depth (download_coda, depth_foundationstereo).
+# Needs: image, engines (export_engines.sbatch), CODa + depth (download_coda, depth_foundationstereo),
+# and the bag + model downloads from build_bag.sbatch (CPU), so the GPU time is only the run itself.
+# 1:30 h is a first-run guess (model load + 14 min playback for seq 0 + shutdown); a time-limit
+# kill loses the scene graph (DAAAM writes it at shutdown), so shorten only after a real timing.
 #
 # Each run gets its own folder $WS/runs/<date>_seq<N>_<jobid>/ with:
 #   output/        DAAAM's output dir (dsg.json, corrections.yaml, performance_statistics.csv, logs/ ...)
@@ -21,7 +24,9 @@
 #   provenance/    commits, image build info, engine info, depth info, config snapshot
 #
 # Submit from the repo root on Marvin:
-#   mkdir -p logs && sbatch slurm/reference_run.sbatch 0
+#   mkdir -p logs
+#   BAG=$(sbatch --parsable slurm/build_bag.sbatch 0)
+#   sbatch --dependency=afterok:$BAG slurm/reference_run.sbatch 0
 
 set -euo pipefail
 SEQ=${1:-0}
@@ -42,12 +47,12 @@ BAG_DIR=$WS/data/coda/bags/coda_${SEQ}_with_depth
 
 # Inputs must exist before we hold a GPU for hours.
 for f in "$CK/fastsam/FastSAM-x-640x480.engine" "$CK/reid_weights/clip_general.engine" \
-         "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt"; do
-    test -s "$f" || { echo "ERROR: missing $f"; exit 1; }
+         "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt" "$BAG_DIR/metadata.yaml"; do
+    test -s "$f" || { echo "ERROR: missing $f (bag: run slurm/build_bag.sbatch first)"; exit 1; }
 done
 
 mkdir -p "$RUN_DIR"/{output,hydra,logs,provenance}
-export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch
+export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache   # as in build_bag.sbatch
 export RUN_DIR BAG_DIR CODA_ROOT SEQ RECORD_OUTPUTS=${RECORD_OUTPUTS:-1}
 export ROS_LOG_DIR=$RUN_DIR/logs/ros
 # GPU nodes are shared: own DDS domain per job (the image also limits discovery to localhost).

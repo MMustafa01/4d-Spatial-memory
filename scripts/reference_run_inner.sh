@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs INSIDE the DAAAM image; started by slurm/reference_run.sbatch, which sets:
 #   RUN_DIR, BAG_DIR, CODA_ROOT, SEQ, RECORD_OUTPUTS, ROS_DOMAIN_ID, ROS_LOG_DIR
+# or by slurm/build_bag.sbatch with BAG_ONLY=1 (step 1 only, no GPU).
 # Follows DAAAM RUNNING.md §3-4 without changing DAAAM:
 #   1. build the CODa bag with the dataloader (once per sequence)
 #   2. ros2 launch daaam_ros coda_daaam_hydra.launch.yaml
@@ -36,6 +37,8 @@ if [ ! -f "$BAG_DIR/metadata.yaml" ]; then
     echo "[$(ts)] bag done"
 fi
 ros2 bag info "$BAG_DIR" | tee "$RUN_DIR/logs/bag_info.txt"
+# slurm/build_bag.sbatch stops here (CPU job); the GPU job then finds the bag ready.
+if [ "${BAG_ONLY:-0}" = "1" ]; then exit 0; fi
 
 # --- 2. Launch DAAAM + Hydra (RUNNING.md §4, terminal 1) ---
 echo "[$(ts)] launching DAAAM"
@@ -47,7 +50,8 @@ LAUNCH_PID=$!
 # --- 3. Wait until DAAAM is ready ---
 # daaam_node creates its image subscriber only after loading all models, and hydra
 # subscribes to the same topic, so 2 subscribers on /cam0/rgb_image = both ready.
-# The first run also downloads DAM-3B and PE-Core here, hence the long limit.
+# Models are normally already downloaded by build_bag.sbatch; the 30 min limit covers a
+# download here if that step failed.
 for i in $(seq 1 180); do
     kill -0 $LAUNCH_PID 2>/dev/null || { echo "ERROR: launch exited during start-up, see logs/launch.log"; tail -40 "$RUN_DIR/logs/launch.log"; exit 1; }
     n=$(ros2 topic info --no-daemon /cam0/rgb_image 2>/dev/null | sed -n 's/Subscription count: //p' || true)
