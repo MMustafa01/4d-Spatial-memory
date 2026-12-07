@@ -66,18 +66,26 @@ fi
 git -C "$FS_DIR" fetch -q origin
 git -C "$FS_DIR" checkout -q "$FS_COMMIT"
 echo "FoundationStereo @ $(git -C "$FS_DIR" rev-parse HEAD)"
+# core/ and core/utils/ have no __init__.py, so Python treats them as namespace packages,
+# and a regular package always wins over those: the image's perception_models (DAAAM's
+# PE-Core) installs a top-level `core`. Empty __init__.py files make FoundationStereo's own
+# core a regular package, and PYTHONPATH (step 4) puts it first. No code is changed.
+touch "$FS_DIR/core/__init__.py" "$FS_DIR/core/utils/__init__.py"
 
-# --- 2. venv with open3d on top of the image's packages (once) ---
+# --- 2. venv with the two missing packages on top of the image's packages ---
+# Every third-party import of the script, Utils.py, core/ and depth_anything/ was checked
+# against the image (7 Dec 2026): only open3d and trimesh are missing.
 if [ ! -f "$VENV/.ready" ]; then
     rm -rf "$VENV"
     # --without-pip: the image has no ensurepip; the image's pip works inside the venv.
     run python3 -m venv --system-site-packages --without-pip "$VENV"
     # Constraints = the image's exact versions, so nothing the image has gets replaced.
     run python3 -m pip freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$VENV/constraints.txt"
-    run "$VENV/bin/python" -m pip install --no-cache-dir -c "$VENV/constraints.txt" open3d
     touch "$VENV/.ready"
 fi
-run "$VENV/bin/python" -c "import open3d, torch; print('open3d', open3d.__version__, '| torch', torch.__version__)"
+# No-op when already installed.
+run "$VENV/bin/python" -m pip install -q --no-cache-dir -c "$VENV/constraints.txt" open3d trimesh
+run "$VENV/bin/python" -c "import open3d, trimesh, torch; print('open3d', open3d.__version__, '| trimesh', trimesh.__version__, '| torch', torch.__version__)"
 
 # --- 3. Weights (Google Drive, via gdown from the image) ---
 if [ ! -s "$CKPT" ]; then
@@ -93,7 +101,10 @@ OUT=$CODA_ROOT/3d_raw_estimated/cam0/$SEQ
 N_IN=$(find "$CODA_ROOT/2d_rect/cam0/$SEQ" -name '*.png' | wc -l)
 echo "input frames: $N_IN, already done: $(find "$OUT" -name '*.png' 2>/dev/null | wc -l)"
 START=$(date +%s)
-run bash -c "cd '$FS_DIR' && '$VENV/bin/python' scripts/run_coda_depth_estimation.py \
+# PYTHONPATH puts FoundationStereo's own core/ first: the script only appends its repo to
+# sys.path, and the image's perception_models (DAAAM's PE-Core) also installs a top-level
+# `core` package, which would otherwise be found first.
+run bash -c "cd '$FS_DIR' && PYTHONPATH='$FS_DIR' '$VENV/bin/python' scripts/run_coda_depth_estimation.py \
     --dataset_folder '$CODA_ROOT' --sequence_id '$SEQ' --ckpt_dir '$CKPT'"
 echo "depth estimation took $(( ($(date +%s) - START) / 60 )) min"
 
