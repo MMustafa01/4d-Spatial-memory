@@ -106,8 +106,11 @@ From: osrf/ros:jazzy-desktop
     for pkg in daaam_ros hydra_ros hydra spark_dsg khronos; do
         test -d "/opt/ros2_ws/install/$pkg" || { echo "BUILD CHECK FAILED: $pkg not installed"; exit 1; }
     done
-    nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -q RosMetaDataListener \
-        || { echo "BUILD CHECK FAILED: RosMetaDataListener not in libhydra_ros.so"; exit 1; }
+    # grep -c, not grep -q: -q stops reading at the first match, nm then dies of SIGPIPE and
+    # pipefail turns a found symbol into a failure (that is what failed the 8 Dec 13:00 build).
+    N_SINK=$(nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -c RosMetaDataListener || true)
+    echo "RosMetaDataListener symbols in libhydra_ros.so: $N_SINK"
+    [ "$N_SINK" -gt 0 ] || { echo "BUILD CHECK FAILED: RosMetaDataListener not in libhydra_ros.so"; exit 1; }
 
     # Upstream fix 4: daaam_node writes the pseudo label space (30000 labels) into daaam_ros'
     # install folder on its first start (scene_graph/services.py), but the image is read-only at
@@ -159,7 +162,7 @@ PYEOF
     python3 -c "import numpy, pyarrow, rerun, open_clip, sentence_transformers, ultralytics; print('numpy', numpy.__version__, '| pyarrow', pyarrow.__version__, '| rerun', rerun.__version__)"
     # The import that failed on 8 Dec (sam2 vs hydra-core 1.4), and the two upstream fixes above.
     python3 -c "import hydra, omegaconf; from daaam.pipeline import PipelineOrchestrator; print('hydra-core', hydra.__version__, '| omegaconf', omegaconf.__version__, '| daaam.pipeline ok')"
-    nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -q RosMetaDataListener || { echo "RosMetaDataListener missing"; exit 1; }
+    [ "$(nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -c RosMetaDataListener)" -gt 0 ] || { echo "RosMetaDataListener missing"; exit 1; }
     test -s /opt/ros2_ws/install/daaam_ros/share/daaam_ros/config/labels_pseudo.yaml || { echo "labels_pseudo.yaml missing"; exit 1; }
     echo "RosMetaDataListener compiled, labels_pseudo.yaml present"
     pip show tensorrt-cu12 | grep -E "^(Name|Version)"
