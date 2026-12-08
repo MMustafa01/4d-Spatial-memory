@@ -80,7 +80,7 @@ LAUNCH_PID=$!
 # ("Terminating squashfuse_ll after timeout"). After a normal run both have already exited
 # and this does nothing.
 stop_launch() {
-    [ -n "${REC_PID:-}" ] && kill -INT "$REC_PID" 2>/dev/null
+    if [ -n "${REC_PID:-}" ]; then kill -TERM "$REC_PID" 2>/dev/null || true; fi
     kill -0 $LAUNCH_PID 2>/dev/null || return 0
     echo "[$(ts)] stopping launch"
     kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
@@ -136,5 +136,19 @@ if kill -0 $LAUNCH_PID 2>/dev/null; then
     kill -INT $LAUNCH_PID; sleep 120; kill -0 $LAUNCH_PID 2>/dev/null && kill -KILL $LAUNCH_PID || true
 fi
 wait $LAUNCH_PID || echo "[$(ts)] launch exit code $?"
-[ -n "$REC_PID" ] && { kill -INT $REC_PID; wait $REC_PID || true; }
+# ros2 bag record catches SIGINT but did not exit on it (8 Dec, job 29561311 hung 45 min here);
+# SIGTERM makes it close the bag and write metadata.yaml. Never wait without a limit.
+stop_recorder() {
+    [ -n "${REC_PID:-}" ] || return 0
+    kill -INT "$REC_PID" 2>/dev/null || true
+    for i in $(seq 1 12); do kill -0 "$REC_PID" 2>/dev/null || break; sleep 5; done
+    if kill -0 "$REC_PID" 2>/dev/null; then
+        echo "[$(ts)] recorder ignored SIGINT for 60 s; sending SIGTERM"
+        kill -TERM "$REC_PID" 2>/dev/null || true
+        for i in $(seq 1 12); do kill -0 "$REC_PID" 2>/dev/null || break; sleep 5; done
+        kill -KILL "$REC_PID" 2>/dev/null || true
+    fi
+    wait "$REC_PID" 2>/dev/null || true
+}
+stop_recorder
 echo "[$(ts)] pipeline stopped"
