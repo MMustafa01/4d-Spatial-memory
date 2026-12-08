@@ -31,8 +31,19 @@ if [ ! -f "$BAG_DIR/metadata.yaml" ]; then
         kill -0 $DL_PID 2>/dev/null || break
         sleep 10
     done
-    for i in $(seq 1 12); do [ -f "$BAG_DIR/metadata.yaml" ] && break; sleep 5; done
+    # The dataloader appends _YYYYmmdd_HHMMSS to bag_path: wait for that bag, then give it
+    # the fixed name (renaming the folder is safe, metadata.yaml uses relative file paths).
+    NEW=
+    for i in $(seq 1 12); do
+        NEW=$(ls -dt "${BAG_DIR}"_2*/ 2>/dev/null | head -1 || true); NEW=${NEW%/}
+        [ -n "$NEW" ] && [ -f "$NEW/metadata.yaml" ] && break
+        sleep 5
+    done
     kill -INT $DL_PID 2>/dev/null || true; wait $DL_PID 2>/dev/null || true
+    if [ -n "$NEW" ] && [ -f "$NEW/metadata.yaml" ]; then
+        echo "[$(ts)] renaming $(basename "$NEW") -> $(basename "$BAG_DIR")"
+        mv "$NEW" "$BAG_DIR"
+    fi
     test -f "$BAG_DIR/metadata.yaml" || { echo "ERROR: bag not written, see logs/dataloader.log"; tail -40 "$RUN_DIR/logs/dataloader.log"; exit 1; }
     echo "[$(ts)] bag done"
 fi

@@ -13,6 +13,9 @@ From: osrf/ros:jazzy-desktop
 #   container/repos.lock.yaml  the 16 ROS repos at exact commits (cloned before install.sh)
 #   container/pip.lock.txt     Python versions as constraints (only change: pyarrow 25.0.1)
 #   boxmot, dam, perception_models (git requirements) pinned to their 5 Dec commits below
+# Plus three fixes for upstream bugs that stopped DAAAM at start-up on 8 Dec (see %post):
+# hydra-core 1.3.2 in pip.lock.txt, RosMetaDataListener back in hydra_ros' build, and
+# labels_pseudo.{yaml,csv} created at build time.
 # The commits actually built are written to /opt/repos.lock.yaml and checked against the input.
 
 %arguments
@@ -68,6 +71,15 @@ From: osrf/ros:jazzy-desktop
     # which needs C++20 and newer sensor_msgs than Jazzy has: cv_bridge fails).
     vcs import --workers 4 /opt/ros2_ws/src < /opt/repos.input.yaml
 
+    # Upstream fix 3: DAAAM's Hydra config uses the backend sink RosMetaDataListener, whose
+    # source is on Hydra-ROS project/daaam but was dropped from add_library in a Feb 2026 merge
+    # (added in 2fc15da), so it was never compiled and hydra_ros_node aborted at start-up.
+    HR_CMAKE=/opt/ros2_ws/src/hydra_ros/hydra_ros/CMakeLists.txt
+    grep -q "ros_meta_data_listener.cpp" "$HR_CMAKE" \
+        || sed -i 's|^\(\s*\)src/backend/ros_backend_publisher.cpp$|&\n\1src/backend/ros_meta_data_listener.cpp|' "$HR_CMAKE"
+    grep -q "^\s*src/backend/ros_meta_data_listener.cpp$" "$HR_CMAKE" \
+        || { echo "could not add ros_meta_data_listener.cpp to hydra_ros (CMakeLists changed?)"; exit 1; }
+
     # Upstream drift fix 2: khronos' CMakeLists needs small_gicp but its package.xml doesn't
     # declare it, so colcon never puts small_gicp on khronos' CMAKE_PREFIX_PATH.
     # small_gicp has no deps and builds in seconds, long before khronos (which waits for hydra).
@@ -94,6 +106,15 @@ From: osrf/ros:jazzy-desktop
     for pkg in daaam_ros hydra_ros hydra spark_dsg khronos; do
         test -d "/opt/ros2_ws/install/$pkg" || { echo "BUILD CHECK FAILED: $pkg not installed"; exit 1; }
     done
+    nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -q RosMetaDataListener \
+        || { echo "BUILD CHECK FAILED: RosMetaDataListener not in libhydra_ros.so"; exit 1; }
+
+    # Upstream fix 4: daaam_node writes the pseudo label space (30000 labels) into daaam_ros'
+    # install folder on its first start (scene_graph/services.py), but the image is read-only at
+    # runtime and hydra reads the file at the same moment. Create it here with the same call.
+    LABELS=/opt/ros2_ws/install/daaam_ros/share/daaam_ros/config/labels_pseudo.yaml
+    python3 -c "from daaam.utils.vision import create_label_map; create_label_map('$LABELS', 30000)"
+    test -s "$LABELS" && test -s "${LABELS%.yaml}.csv"
 
     pip install cvxopt   # GLPK_MI for CVXPY (INSTALL.md); otherwise slow SciPy fallback
 
@@ -136,6 +157,11 @@ PYEOF
     python3 -c "import torch, daaam, spark_dsg; print('torch', torch.__version__)"
     # Runtime imports of the ROS nodes: a version clash here fails the build, not a GPU job.
     python3 -c "import numpy, pyarrow, rerun, open_clip, sentence_transformers, ultralytics; print('numpy', numpy.__version__, '| pyarrow', pyarrow.__version__, '| rerun', rerun.__version__)"
+    # The import that failed on 8 Dec (sam2 vs hydra-core 1.4), and the two upstream fixes above.
+    python3 -c "import hydra, omegaconf; from daaam.pipeline import PipelineOrchestrator; print('hydra-core', hydra.__version__, '| omegaconf', omegaconf.__version__, '| daaam.pipeline ok')"
+    nm -DC /opt/ros2_ws/install/hydra_ros/lib/libhydra_ros.so | grep -q RosMetaDataListener || { echo "RosMetaDataListener missing"; exit 1; }
+    test -s /opt/ros2_ws/install/daaam_ros/share/daaam_ros/config/labels_pseudo.yaml || { echo "labels_pseudo.yaml missing"; exit 1; }
+    echo "RosMetaDataListener compiled, labels_pseudo.yaml present"
     pip show tensorrt-cu12 | grep -E "^(Name|Version)"
     ros2 pkg prefix daaam_ros
     ros2 pkg prefix hydra_ros
