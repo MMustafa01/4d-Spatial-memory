@@ -1,0 +1,65 @@
+repositories:
+  config_utilities:
+    type: git
+    url: git@github.com:MIT-SPARK/config_utilities.git
+    version: 5801fc34d58e9ae60ddf352772e329690eafca01
+  daaam_ros:
+    type: git
+    url: git@github.com:MIT-SPARK/DAAAM-ROS.git
+    version: b80964647efefc66fbfe887c96cc19269c3504dc
+  gtsam:
+    type: git
+    url: git@github.com:borglab/gtsam.git
+    version: 3985b08a8237b072ae977028867a5f2fb9994384
+  hydra:
+    type: git
+    url: git@github.com:MIT-SPARK/Hydra.git
+    version: f9fc834b07f1c9d3207fee674747f17c41a75262
+  hydra_ros:
+    type: git
+    url: git@github.com:MIT-SPARK/Hydra-ROS.git
+    version: 5e6f14bf6395f33968705d68cdd3650fcb12d998
+  ianvs:
+    type: git
+    url: git@github.com:MIT-SPARK/Ianvs.git
+    version: def9868eecf9588f585f14cef9c4e9d9c4d4a019
+  khronos:
+    type: git
+    url: git@github.com:nicogorlo/Khronos.git
+    version: 3b961d6c6b43ef7a351c103190e3aec21ae8cb95
+  kimera_pgmo:
+    type: git
+    url: git@github.com:MIT-SPARK/Kimera-PGMO.git
+    version: 382b1f3530f4df69347309687d6887ed2905446c
+  kimera_rpgo:
+    type: git
+    url: git@github.com:MIT-SPARK/Kimera-RPGO.git
+    version: 222ad5e863daa26419b3341ad62e44fb307cba14
+  pose_graph_tools:
+    type: git
+    url: git@github.com:MIT-SPARK/pose_graph_tools.git
+    version: 965dfe864487be9040195c598fd89718563c348c
+  semantic_inference:
+    type: git
+    url: git@github.com:MIT-SPARK/semantic_inference.git
+    version: c33a597ce682066670e896b571de5053fe960e0f
+  small_gicp:
+    type: git
+    url: git@github.com:koide3/small_gicp.git
+    version: fa0cfc983417c044b6036f71dfa448038bb9c820
+  spark_dsg:
+    type: git
+    url: git@github.com:MIT-SPARK/Spark-DSG.git
+    version: 39f1c2e28789620c968aa44d35d2938616385e32
+  spatial_hash:
+    type: git
+    url: git@github.com:MIT-SPARK/Spatial-Hash.git
+    version: 8045892f34978d78870d806a50f8e5aefdbe52fc
+  teaser_plusplus:
+    type: git
+    url: git@github.com:MIT-SPARK/TEASER-plusplus.git
+    version: 52a9c52ee7d4c838c5e8a75458c33178be5bfb70
+  vision_opencv:
+    type: git
+    url: https://github.com/ros-perception/vision_opencv.git
+    version: 799672a6e40e199a94d62970d2da52ba45c41835
