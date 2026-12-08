@@ -51,6 +51,25 @@ ros2 bag info "$BAG_DIR" | tee "$RUN_DIR/logs/bag_info.txt"
 # slurm/build_bag.sbatch stops here (CPU job); the GPU job then finds the bag ready.
 if [ "${BAG_ONLY:-0}" = "1" ]; then exit 0; fi
 
+# --- 1b. Copy the bag to the node-local disk ---
+# ros2 bag play reads the SQLite bag with small random reads; on Lustre that ran at ~100 KB/s
+# and the player never started publishing (8 Dec, job 29561304). A sequential copy to the
+# node's local /tmp (NVMe, bound into the container by default) avoids that.
+PLAY_BAG=$BAG_DIR
+LOCAL_BAG=/tmp/${USER}_bag_${SLURM_JOB_ID:-$$}
+need_kb=$(( $(du -sk "$BAG_DIR" | cut -f1) + 5*1024*1024 ))
+free_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
+if [ "$free_kb" -gt "$need_kb" ]; then
+    echo "[$(ts)] copying bag to node-local $LOCAL_BAG ($(du -sh "$BAG_DIR" | cut -f1))"
+    COPY_START=$(date +%s)
+    cp -r "$BAG_DIR" "$LOCAL_BAG"
+    PLAY_BAG=$LOCAL_BAG
+    echo "[$(ts)] bag copied in $(( $(date +%s) - COPY_START )) s"
+else
+    echo "[$(ts)] WARNING: only $((free_kb/1024/1024)) GB free in /tmp; playing the bag from Lustre (may be very slow)"
+fi
+trap 'rm -rf "$LOCAL_BAG"' EXIT
+
 # --- 2. Launch DAAAM + Hydra (RUNNING.md §4, terminal 1) ---
 echo "[$(ts)] launching DAAAM"
 ros2 launch daaam_ros coda_daaam_hydra.launch.yaml \
@@ -67,7 +86,7 @@ stop_launch() {
     kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
     kill -0 $LAUNCH_PID 2>/dev/null && kill -KILL $LAUNCH_PID 2>/dev/null || true
 }
-trap stop_launch EXIT
+trap 'stop_launch; rm -rf "$LOCAL_BAG"' EXIT
 
 # --- 3. Wait until DAAAM is ready ---
 # daaam_node creates its image subscriber only after loading all models. Hydra does NOT
@@ -103,7 +122,7 @@ fi
 # --- 4. Play the bag at 1x (RUNNING.md §4, terminal 2, minus -p) ---
 echo "[$(ts)] playing bag"
 PLAY_START=$(date +%s)
-ros2 bag play "$BAG_DIR" --clock --qos-profile-overrides-path "$TF_OVR" \
+ros2 bag play "$PLAY_BAG" --clock --qos-profile-overrides-path "$TF_OVR" \
     > "$RUN_DIR/logs/play.log" 2>&1
 echo "[$(ts)] bag finished after $(( $(date +%s) - PLAY_START )) s"
 
