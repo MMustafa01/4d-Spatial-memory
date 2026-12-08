@@ -57,20 +57,36 @@ ros2 launch daaam_ros coda_daaam_hydra.launch.yaml \
     scene:="coda_sequence_$SEQ" log_path:="$RUN_DIR/hydra" \
     > "$RUN_DIR/logs/launch.log" 2>&1 &
 LAUNCH_PID=$!
+# On any early exit (error, set -e), stop the launch so it doesn't keep the container alive
+# ("Terminating squashfuse_ll after timeout"). After a normal run both have already exited
+# and this does nothing.
+stop_launch() {
+    [ -n "${REC_PID:-}" ] && kill -INT "$REC_PID" 2>/dev/null
+    kill -0 $LAUNCH_PID 2>/dev/null || return 0
+    echo "[$(ts)] stopping launch"
+    kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
+    kill -0 $LAUNCH_PID 2>/dev/null && kill -KILL $LAUNCH_PID 2>/dev/null || true
+}
+trap stop_launch EXIT
 
 # --- 3. Wait until DAAAM is ready ---
-# daaam_node creates its image subscriber only after loading all models, and hydra
-# subscribes to the same topic, so 2 subscribers on /cam0/rgb_image = both ready.
+# daaam_node creates its image subscriber only after loading all models. Hydra does NOT
+# subscribe to the images yet: it first waits for one /cam0/camera_info message
+# (hydra_ros ros_sensors.cpp, getSingleMessage) and only then builds its image subscribers,
+# so it can't be ready before the bag plays (8 Dec: waiting for 2 image subscribers deadlocked).
+# Ready = daaam_node on /cam0/rgb_image (>=1) and hydra waiting on /cam0/camera_info (>=1).
 # Models are normally already downloaded by build_bag.sbatch; the 30 min limit covers a
 # download here if that step failed.
+sub_count() { ros2 topic info --no-daemon "$1" 2>/dev/null | sed -n 's/Subscription count: //p' || true; }
 for i in $(seq 1 180); do
     kill -0 $LAUNCH_PID 2>/dev/null || { echo "ERROR: launch exited during start-up, see logs/launch.log"; tail -40 "$RUN_DIR/logs/launch.log"; exit 1; }
-    n=$(ros2 topic info --no-daemon /cam0/rgb_image 2>/dev/null | sed -n 's/Subscription count: //p' || true)
-    [ "${n:-0}" -ge 2 ] && break
+    n_rgb=$(sub_count /cam0/rgb_image); n_info=$(sub_count /cam0/camera_info)
+    [ "${n_rgb:-0}" -ge 1 ] && [ "${n_info:-0}" -ge 1 ] && break
+    [ $((i % 30)) -eq 0 ] && echo "[$(ts)] waiting: rgb_image subscribers ${n_rgb:-0}, camera_info subscribers ${n_info:-0}"
     sleep 10
 done
-[ "${n:-0}" -ge 2 ] || { echo "ERROR: DAAAM not ready after 30 min"; exit 1; }
-echo "[$(ts)] DAAAM ready ($n subscribers); settling 30 s"
+[ "${n_rgb:-0}" -ge 1 ] && [ "${n_info:-0}" -ge 1 ] || { echo "ERROR: DAAAM not ready after 30 min (rgb_image ${n_rgb:-0}, camera_info ${n_info:-0} subscribers)"; exit 1; }
+echo "[$(ts)] DAAAM ready (rgb_image ${n_rgb} / camera_info ${n_info} subscribers); settling 30 s"
 sleep 30
 
 # --- Optional: record DAAAM's outputs for later replay/visualisation ---
