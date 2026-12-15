@@ -29,6 +29,8 @@
 #   sbatch --dependency=afterok:$BAG slurm/reference_run.sbatch 0
 # Slower playback (bag already built):  PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
 # Queues raised as in DAAAM RUNNING.md:  QUEUE_FIX=1 PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
+# Segment folder (CODA_ROOT, BAG_DIR as in build_bag.sbatch; RUN_TAG names the run dir):
+#   RUN_TAG=_seg9400-11799 QUEUE_FIX=1 PLAY_RATE=<rate> sbatch --time=01:00:00 slurm/reference_run.sbatch 3
 # (1:30 h covers 0.5x on seq 0: ~27 min playback; at lower rates raise --time.)
 
 set -euo pipefail
@@ -43,7 +45,7 @@ fi
 
 WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
-CODA_ROOT=$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")
+CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}   # override: a segment folder (scripts/make_coda_segment.py)
 CK=$WS/checkpoints
 PLAY_RATE=${PLAY_RATE:-1}
 RATE_TAG=; [ "$PLAY_RATE" = "1" ] || RATE_TAG=_rate${PLAY_RATE}
@@ -57,8 +59,8 @@ if [ "$QUEUE_FIX" = "1" ]; then
     EXTRA_BINDS=(--bind "$REPO_DIR/overrides/daaam_node.py:/opt/ros2_ws/src/daaam_ros/src/daaam_ros/nodes/daaam_node.py"
                  --bind "$REPO_DIR/overrides/coda_dataset_input_config.yaml:/opt/ros2_ws/src/daaam_ros/config/hydra_ros_config/coda_dataset_input_config.yaml")
 fi
-RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RATE_TAG}${Q_TAG}_${SLURM_JOB_ID}
-BAG_DIR=$WS/data/coda/bags/coda_${SEQ}_with_depth
+RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}${RATE_TAG}${Q_TAG}_${SLURM_JOB_ID}
+BAG_DIR=${BAG_DIR:-$WS/data/coda/bags/coda_${SEQ}_with_depth}
 
 # Inputs must exist before we hold a GPU for hours.
 for f in "$CK/fastsam/FastSAM-x-640x480.engine" "$CK/reid_weights/clip_general.engine" \
@@ -89,6 +91,8 @@ cp "$WS/images/$(basename "$IMG" .sif).build_info.txt" "$P/" 2>/dev/null || true
 cp "$WS/images/$(basename "$IMG" .sif).repos.lock.yaml" "$P/" 2>/dev/null || true
 cp "$CK/ENGINES_INFO.txt" "$P/"
 cp "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt" "$P/depth_INFO.txt"
+printf "CODA_ROOT=%s\nBAG_DIR=%s\n" "$CODA_ROOT" "$BAG_DIR" > "$P/data_paths.txt"
+[ -f "$CODA_ROOT/SEGMENT_INFO.txt" ] && cp "$CODA_ROOT/SEGMENT_INFO.txt" "$P/"
 # cp -rL: daaam_ros is a colcon symlink-install, plain cp kept links into the image (22 dangling).
 # Taken with the same binds as the run, so it shows the queue settings actually used.
 apptainer exec --bind "$WS" "${EXTRA_BINDS[@]}" "$IMG" bash -c 'cp -rL /opt/ros2_ws/src/daaam/config "$0/daaam_config" &&

@@ -17,6 +17,8 @@
 #   mkdir -p logs
 #   BAG=$(sbatch --parsable slurm/build_bag.sbatch 0)
 #   sbatch --dependency=afterok:$BAG slurm/reference_run.sbatch 0
+# Segment: export CODA_ROOT=<segment folder> BAG_DIR=$WS/data/coda/bags/coda_3_seg9400-11799_with_depth
+# before both sbatch calls (sbatch passes the environment on).
 
 set -euo pipefail
 SEQ=${1:-0}
@@ -24,8 +26,8 @@ cd "$SLURM_SUBMIT_DIR"
 REPO_DIR=$(git rev-parse --show-toplevel)
 WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
-CODA_ROOT=$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")
-BAG_DIR=$WS/data/coda/bags/coda_${SEQ}_with_depth
+CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}   # override: a segment folder (scripts/make_coda_segment.py)
+BAG_DIR=${BAG_DIR:-$WS/data/coda/bags/coda_${SEQ}_with_depth}
 RUN_DIR=$WS/data/coda/bags/build_seq${SEQ}_${SLURM_JOB_ID}   # logs of this build
 
 test -s "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt" || { echo "ERROR: depth for sequence $SEQ not complete"; exit 1; }

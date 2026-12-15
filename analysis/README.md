@@ -29,3 +29,17 @@ takes precedence. Overlap is measured against the previous sequence on the same 
 
 Every threshold is a command-line parameter (`--help`). Caveats are in each script's docstring; the main
 one: B's simulator keeps track identities across skipped frames, so it overstates what skipping keeps.
+
+## Seq 3 QA segment (frames 9400–11799) for fast development runs
+
+| Script | What | Output |
+|---|---|---|
+| `qa_segment.py` | OC-NaVQA questions with all evidence inside the segment; questions asked after the segment re-timed to its last frame (prefix, location, time answers) | `results/seq3_segment/segment_questions.{json,csv}` |
+| `eval_navqa_segment.py` | DAAAM's `eval_navqa.py`, unchanged, pointed at the segment question file and a separate results folder (run inside the image) | eval JSONs in `--out` |
+| `../scripts/make_coda_segment.py` | CODa folder in which the segment is a complete sequence (renumbered hard links, cut timestamps, full poses), because DAAAM-ROS's loader indexes by list position and its frame-range args are buggy | segment folder + `SEGMENT_INFO.txt` |
+
+```
+python3 analysis/qa_segment.py --seq 3 --frames 9400-11799 --out analysis/results/seq3_segment \
+    --daaam-data DAAAM/data --overview-dir ../overview
+```
+Plan: `~/.claude/plans/give-it-to-me-synchronous-cat-*.md` (laptop).

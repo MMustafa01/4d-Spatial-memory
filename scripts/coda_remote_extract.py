@@ -7,6 +7,11 @@ the --include regexes. Files named ..._<frame>.<ext> can be thinned with --every
 frames divisible by N); other files are always kept. Every file's CRC-32 is checked.
 Files that already exist with the right size are skipped, so a rerun continues.
 
+Segment of sequence 3 (frames 9400-11799, both cameras), size check first:
+  python3 coda_remote_extract.py --seq 3 --dest /tmp/coda --frames 9400-11799 --list-only \\
+      --include '2d_rect/cam[01]/3/' --include 'poses/dense_global/3\\.txt$' \\
+      --include 'timestamps/3\\.txt$' --include 'calibrations/3/'
+
 Example: overview inputs for sequence 5, every 2nd cam0 frame:
   python3 coda_remote_extract.py --seq 5 --dest /tmp/coda --every 2 \\
       --include '2d_rect/cam0/5/' --include 'poses/dense(_global)?/5\\.txt$' \\
@@ -127,8 +132,13 @@ def main():
     p.add_argument("--dest", required=True, type=Path, help="files land at DEST/<path in zip>")
     p.add_argument("--include", action="append", required=True, help="regex on the path in the zip (re.search)")
     p.add_argument("--every", type=int, default=1, help="keep frames divisible by N (frame-numbered files only)")
+    p.add_argument("--frames", help="A-B: keep only frame-numbered files with A <= frame <= B "
+                   "(other matched files, e.g. poses, are always kept)")
+    p.add_argument("--list-only", action="store_true",
+                   help="print what would be fetched (counts, sizes) and exit; nothing is written")
     p.add_argument("--workers", type=int, default=8, help="parallel range requests")
     a = p.parse_args()
+    lo, hi = (int(x) for x in a.frames.split("-")) if a.frames else (None, None)
 
     url = URL.format(seq=a.seq)
     hf = HttpFile(url)
@@ -149,7 +159,7 @@ def main():
         if not matched:
             continue
         f = frame_of(name)
-        if f is not None and f % a.every:
+        if f is not None and (f % a.every or (lo is not None and not lo <= f <= hi)):
             continue
         for r in matched:
             hits[r.pattern] += 1
@@ -159,7 +169,10 @@ def main():
     if not all(hits.values()):
         raise SystemExit("ERROR: an --include pattern matched nothing")
     total = sum(zi.compress_size for zi in todo)
-    print(f"fetching {len(todo)} files, {total / 1e9:.2f} GB ({100 * total / hf.size:.1f}% of the zip)")
+    print(f"{'would fetch' if a.list_only else 'fetching'} {len(todo)} files, {total / 1e9:.2f} GB "
+          f"({100 * total / hf.size:.1f}% of the zip)")
+    if a.list_only:
+        return 0
 
     a.dest.mkdir(parents=True, exist_ok=True)
     done = got = 0
