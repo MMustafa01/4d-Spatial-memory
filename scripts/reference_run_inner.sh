@@ -81,6 +81,7 @@ LAUNCH_PID=$!
 # and this does nothing.
 stop_launch() {
     if [ -n "${REC_PID:-}" ]; then kill -TERM "$REC_PID" 2>/dev/null || true; fi
+    if [ -n "${LAG_PID:-}" ]; then kill -INT "$LAG_PID" 2>/dev/null || true; fi
     kill -0 $LAUNCH_PID 2>/dev/null || return 0
     echo "[$(ts)] stopping launch"
     kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
@@ -119,6 +120,14 @@ if [ "${RECORD_OUTPUTS:-1}" = "1" ]; then
     sleep 5
 fi
 
+# --- Lag log: sim time at which each DAAAM label image arrives vs its camera stamp ---
+# Hydra drops a frame once DAAAM's label is later than its queue covers (report seq0, Hydra section);
+# this measures that lag directly. Header stamps only, no images stored.
+LAG_PID=
+python3 "$(dirname "$0")/label_lag_logger.py" "$RUN_DIR/output/label_lag.csv" \
+    > "$RUN_DIR/logs/label_lag_logger.log" 2>&1 &
+LAG_PID=$!
+
 # --- 4. Play the bag at PLAY_RATE (default 1x; RUNNING.md §4, terminal 2, minus -p) ---
 # 0.5x tests whether Hydra's gaps come from DAAAM falling behind the camera (report seq0, Hydra section).
 echo "[$(ts)] playing bag at ${PLAY_RATE:-1}x"
@@ -152,4 +161,11 @@ stop_recorder() {
     wait "$REC_PID" 2>/dev/null || true
 }
 stop_recorder
+if [ -n "${LAG_PID:-}" ]; then
+    kill -INT "$LAG_PID" 2>/dev/null || true
+    for i in $(seq 1 6); do kill -0 "$LAG_PID" 2>/dev/null || break; sleep 5; done
+    kill -KILL "$LAG_PID" 2>/dev/null || true
+    wait "$LAG_PID" 2>/dev/null || true
+    echo "[$(ts)] lag log: $(( $(wc -l < "$RUN_DIR/output/label_lag.csv") - 1 )) label images"
+fi
 echo "[$(ts)] pipeline stopped"

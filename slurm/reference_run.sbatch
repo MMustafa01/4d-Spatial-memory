@@ -28,6 +28,7 @@
 #   BAG=$(sbatch --parsable slurm/build_bag.sbatch 0)
 #   sbatch --dependency=afterok:$BAG slurm/reference_run.sbatch 0
 # Slower playback (bag already built):  PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
+# Queues raised as in DAAAM RUNNING.md:  QUEUE_FIX=1 PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
 # (1:30 h covers 0.5x on seq 0: ~27 min playback; at lower rates raise --time.)
 
 set -euo pipefail
@@ -46,7 +47,17 @@ CODA_ROOT=$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")
 CK=$WS/checkpoints
 PLAY_RATE=${PLAY_RATE:-1}
 RATE_TAG=; [ "$PLAY_RATE" = "1" ] || RATE_TAG=_rate${PLAY_RATE}
-RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RATE_TAG}_${SLURM_JOB_ID}
+# QUEUE_FIX=1: bind dev/overrides/ over the image's copies to raise the input queues as DAAAM
+# RUNNING.md describes (public DAAAM-ROS b809646 keeps 10): DAAAM subscribers + synchroniser 100,
+# Hydra receiver 200. Config/queue sizes only, no change to DAAAM's logic. See overrides/README.md.
+QUEUE_FIX=${QUEUE_FIX:-0}
+Q_TAG=; EXTRA_BINDS=()
+if [ "$QUEUE_FIX" = "1" ]; then
+    Q_TAG=_q100
+    EXTRA_BINDS=(--bind "$REPO_DIR/overrides/daaam_node.py:/opt/ros2_ws/src/daaam_ros/src/daaam_ros/nodes/daaam_node.py"
+                 --bind "$REPO_DIR/overrides/coda_dataset_input_config.yaml:/opt/ros2_ws/src/daaam_ros/config/hydra_ros_config/coda_dataset_input_config.yaml")
+fi
+RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RATE_TAG}${Q_TAG}_${SLURM_JOB_ID}
 BAG_DIR=$WS/data/coda/bags/coda_${SEQ}_with_depth
 
 # Inputs must exist before we hold a GPU for hours.
@@ -65,20 +76,25 @@ export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG"
 echo "run dir  : $RUN_DIR"
-echo "sequence : $SEQ, playback ${PLAY_RATE}x, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
+echo "sequence : $SEQ, playback ${PLAY_RATE}x, queue fix ${QUEUE_FIX}, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 
 # --- Provenance ---
 P=$RUN_DIR/provenance
 git rev-parse HEAD > "$P/repo_commit.txt"
 echo "$PLAY_RATE" > "$P/play_rate.txt"
+echo "$QUEUE_FIX" > "$P/queue_fix.txt"
+[ "$QUEUE_FIX" = "1" ] && cp -r "$REPO_DIR/overrides" "$P/overrides"
 cp "$WS/images/$(basename "$IMG" .sif).build_info.txt" "$P/" 2>/dev/null || true
 cp "$WS/images/$(basename "$IMG" .sif).repos.lock.yaml" "$P/" 2>/dev/null || true
 cp "$CK/ENGINES_INFO.txt" "$P/"
 cp "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt" "$P/depth_INFO.txt"
-apptainer exec --bind "$WS" "$IMG" bash -c 'cp -r /opt/ros2_ws/src/daaam/config "$0/daaam_config" &&
-    cp -r "$(ros2 pkg prefix daaam_ros)/share/daaam_ros/config" "$0/daaam_ros_config" &&
-    cp -r "$(ros2 pkg prefix daaam_ros)/share/daaam_ros/launch" "$0/daaam_ros_launch"' "$P"
+# cp -rL: daaam_ros is a colcon symlink-install, plain cp kept links into the image (22 dangling).
+# Taken with the same binds as the run, so it shows the queue settings actually used.
+apptainer exec --bind "$WS" "${EXTRA_BINDS[@]}" "$IMG" bash -c 'cp -rL /opt/ros2_ws/src/daaam/config "$0/daaam_config" &&
+    cp -rL "$(ros2 pkg prefix daaam_ros)/share/daaam_ros/config" "$0/daaam_ros_config" &&
+    cp -rL "$(ros2 pkg prefix daaam_ros)/share/daaam_ros/launch" "$0/daaam_ros_launch" &&
+    cp -L "$(ros2 pkg prefix daaam_ros)/lib/daaam_ros/daaam_node.py" "$0/daaam_node.py"' "$P"
 
 # --- GPU log, once per second, for the whole job ---
 nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 1 > "$RUN_DIR/gpu.csv" &
@@ -93,6 +109,7 @@ apptainer exec --nv \
     --bind "$WS" \
     --bind "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
     --bind "$RUN_DIR/output:/opt/ros2_ws/src/daaam/output" \
+    "${EXTRA_BINDS[@]}" \
     "$IMG" bash "$REPO_DIR/scripts/reference_run_inner.sh"
 echo "pipeline wall time: $(( ($(date +%s) - START) / 60 )) min"
 
