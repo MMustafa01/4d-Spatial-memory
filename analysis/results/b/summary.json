@@ -1,0 +1,48 @@
+{
+  "run_out": "/media/syed-mustafa/SSD256/daaam_runs/20261208_1840_seq0_29561311/output/coda/out_20261208_184144",
+  "pose_source": "../overview/seq0/frames.csv",
+  "frames": 8213,
+  "processed_frames": 5417,
+  "tracks": 1731,
+  "reference_objects": 1253,
+  "captioned_below_min_obs": 1,
+  "new_objects_per_window": {
+    "windows": 822,
+    "windows_with_processing": 821,
+    "new_mean": 1.52,
+    "new_std": 1.88,
+    "new_cv": 1.23,
+    "new_max": 20,
+    "gini": 0.582,
+    "zero_share_all": 0.345,
+    "zero_share_processed": 0.345,
+    "top10pct_windows_share_of_new": 0.37
+  },
+  "target_recall": 0.95,
+  "best_stride": {
+    "method": "stride",
+    "param": 1,
+    "frames": 5417.0,
+    "recall": 1.0,
+    "recall_min": 1.0
+  },
+  "best_uniform": {
+    "method": "uniform",
+    "param": 0.9,
+    "frames": 4875.0,
+    "recall": 0.965682362330407
+  },
+  "oracle": {
+    "method": "oracle_min_windows",
+    "param": 0.95,
+    "frames": 2055.0,
+    "windows": 318,
+    "recall": 0.9505187549880287,
+    "solver_status": 0,
+    "mip_gap": 0.0
+  },
+  "headroom_vs_stride_frames_saved": 0.621,
+  "headroom_vs_uniform_frames_saved": 0.578,
+  "uniform_over_oracle_frames": 2.37,
+  "note": "optimistic: the simulator keeps track identities across skipped frames"
+}
