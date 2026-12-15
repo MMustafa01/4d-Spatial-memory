@@ -33,7 +33,8 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--poses-dir", type=Path, help="CODa poses/ folder (dense_global/<n>.txt, dense/<n>.txt)")
     p.add_argument("--overview-dir", type=Path, help="folder with seq<n>/frames.csv from sequence_overview.py")
-    p.add_argument("--seqs", default="0-22", help="e.g. 0-22 or 0,3,4")
+    p.add_argument("--seqs", default="0,3,4,6,16,21,22",
+                   help="default: the OC-NaVQA sequences; e.g. 0-22 for all")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--window-frames", type=int, default=10)
     p.add_argument("--stop-speed", type=float, default=0.1, help="m/s")
