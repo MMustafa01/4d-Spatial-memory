@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs INSIDE the DAAAM image; started by slurm/reference_run.sbatch, which sets:
-#   RUN_DIR, BAG_DIR, CODA_ROOT, SEQ, RECORD_OUTPUTS, ROS_DOMAIN_ID, ROS_LOG_DIR
+#   RUN_DIR, BAG_DIR, CODA_ROOT, SEQ, RECORD_OUTPUTS, ROS_DOMAIN_ID, ROS_LOG_DIR, PLAY_RATE
 # or by slurm/build_bag.sbatch with BAG_ONLY=1 (step 1 only, no GPU).
 # Follows DAAAM RUNNING.md §3-4 without changing DAAAM:
 #   1. build the CODa bag with the dataloader (once per sequence)
@@ -119,10 +119,11 @@ if [ "${RECORD_OUTPUTS:-1}" = "1" ]; then
     sleep 5
 fi
 
-# --- 4. Play the bag at 1x (RUNNING.md §4, terminal 2, minus -p) ---
-echo "[$(ts)] playing bag"
+# --- 4. Play the bag at PLAY_RATE (default 1x; RUNNING.md §4, terminal 2, minus -p) ---
+# 0.5x tests whether Hydra's gaps come from DAAAM falling behind the camera (report seq0, Hydra section).
+echo "[$(ts)] playing bag at ${PLAY_RATE:-1}x"
 PLAY_START=$(date +%s)
-ros2 bag play "$PLAY_BAG" --clock --qos-profile-overrides-path "$TF_OVR" \
+ros2 bag play "$PLAY_BAG" --clock --rate "${PLAY_RATE:-1}" --qos-profile-overrides-path "$TF_OVR" \
     > "$RUN_DIR/logs/play.log" 2>&1
 echo "[$(ts)] bag finished after $(( $(date +%s) - PLAY_START )) s"
 

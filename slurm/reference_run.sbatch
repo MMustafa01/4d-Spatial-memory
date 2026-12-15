@@ -27,6 +27,8 @@
 #   mkdir -p logs
 #   BAG=$(sbatch --parsable slurm/build_bag.sbatch 0)
 #   sbatch --dependency=afterok:$BAG slurm/reference_run.sbatch 0
+# Slower playback (bag already built):  PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
+# (1:30 h covers 0.5x on seq 0: ~27 min playback; at lower rates raise --time.)
 
 set -euo pipefail
 SEQ=${1:-0}
@@ -42,7 +44,9 @@ WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
 CODA_ROOT=$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")
 CK=$WS/checkpoints
-RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}_${SLURM_JOB_ID}
+PLAY_RATE=${PLAY_RATE:-1}
+RATE_TAG=; [ "$PLAY_RATE" = "1" ] || RATE_TAG=_rate${PLAY_RATE}
+RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RATE_TAG}_${SLURM_JOB_ID}
 BAG_DIR=$WS/data/coda/bags/coda_${SEQ}_with_depth
 
 # Inputs must exist before we hold a GPU for hours.
@@ -53,7 +57,7 @@ done
 
 mkdir -p "$RUN_DIR"/{output,hydra,logs,provenance}
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache   # as in build_bag.sbatch
-export RUN_DIR BAG_DIR CODA_ROOT SEQ RECORD_OUTPUTS=${RECORD_OUTPUTS:-1}
+export RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE RECORD_OUTPUTS=${RECORD_OUTPUTS:-1}
 export ROS_LOG_DIR=$RUN_DIR/logs/ros
 # GPU nodes are shared: own DDS domain per job (the image also limits discovery to localhost).
 export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))
@@ -61,12 +65,13 @@ export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG"
 echo "run dir  : $RUN_DIR"
-echo "sequence : $SEQ, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
+echo "sequence : $SEQ, playback ${PLAY_RATE}x, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 
 # --- Provenance ---
 P=$RUN_DIR/provenance
 git rev-parse HEAD > "$P/repo_commit.txt"
+echo "$PLAY_RATE" > "$P/play_rate.txt"
 cp "$WS/images/$(basename "$IMG" .sif).build_info.txt" "$P/" 2>/dev/null || true
 cp "$WS/images/$(basename "$IMG" .sif).repos.lock.yaml" "$P/" 2>/dev/null || true
 cp "$CK/ENGINES_INFO.txt" "$P/"
