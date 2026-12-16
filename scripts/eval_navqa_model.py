@@ -52,6 +52,7 @@ def main():
 
     spec = importlib.util.spec_from_file_location("eval_navqa", a.daaam_dir / "scripts" / "eval_navqa.py")
     ev = importlib.util.module_from_spec(spec)
+    sys.modules["eval_navqa"] = ev      # dataclasses look the module up while it is being executed
     spec.loader.exec_module(ev)
     ev.MODEL_NAME = a.model
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
