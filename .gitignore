@@ -49,3 +49,7 @@ qtcreator-*
 
 # Catkin custom files
 CATKIN_IGNORE
+
+# Local scene-graph viewer (laptop only)
+.venv-viewer/
+viewer_data/
