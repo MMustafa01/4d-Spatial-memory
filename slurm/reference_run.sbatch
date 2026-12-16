@@ -18,7 +18,8 @@
 # Each run gets its own folder $WS/runs/<date>_seq<N>_<jobid>/ with:
 #   output/        DAAAM's output dir (dsg.json, corrections.yaml, performance_statistics.csv, logs/ ...)
 #   hydra/         Hydra's log_path output
-#   outputs_bag/   recorded output topics (set RECORD_OUTPUTS=0 to skip)
+#   outputs_bag/   recorded output topics, only with RECORD_OUTPUTS=1 (off by default: with the
+#                  queue fix Hydra publishes its full scene graph per frame, 478 GB in run 29640567)
 #   gpu.csv        GPU utilisation/memory once per second (for GPU-seconds)
 #   logs/          launch, play, record, dataloader logs
 #   provenance/    commits, image build info, engine info, depth info, config snapshot
@@ -68,7 +69,7 @@ done
 
 mkdir -p "$RUN_DIR"/{output,hydra,logs,provenance}
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache   # as in build_bag.sbatch
-export RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE RECORD_OUTPUTS=${RECORD_OUTPUTS:-1}
+export RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE RECORD_OUTPUTS=${RECORD_OUTPUTS:-0}
 export ROS_LOG_DIR=$RUN_DIR/logs/ros
 # GPU nodes are shared: own DDS domain per job (the image also limits discovery to localhost).
 export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))

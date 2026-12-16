@@ -112,7 +112,7 @@ sleep 30
 # --- Optional: record DAAAM's outputs for later replay/visualisation ---
 # Everything except the input images and the per-frame segmentation images (large).
 REC_PID=
-if [ "${RECORD_OUTPUTS:-1}" = "1" ]; then
+if [ "${RECORD_OUTPUTS:-0}" = "1" ]; then
     ros2 bag record -a --use-sim-time -o "$RUN_DIR/outputs_bag" \
         --exclude-regex '^/(cam0|cam1|segmentation)/.*' \
         > "$RUN_DIR/logs/record.log" 2>&1 &
