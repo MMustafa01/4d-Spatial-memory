@@ -61,6 +61,12 @@ scripts/docker/export_engines.sh
 ```
 Engines are tied to the GPU type and TensorRT version. Never copy them from Marvin: rebuild them on each machine.
 
+## 2b. Models (no GPU; first time ~15 GB)
+```bash
+scripts/docker/bg.sh scripts/docker/download_models.sh
+```
+DAM-3B, OpenCLIP ViT-L-14, PE-Core-L14-336 and sentence-t5-xl (eval) into `$WS/cache`, so runs don't download on GPU time. `build_bag.sh` calls it too (skipped once downloaded).
+
 ## 3. Data: CODa (downloads from the TACC server)
 ```bash
 SEQ=3 FRAMES=9400-11799 scripts/docker/coda_extract.sh list                          # size only
