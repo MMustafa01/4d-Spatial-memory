@@ -5,6 +5,9 @@
 #SBATCH --mem=8G
 #SBATCH --time=00:30:00
 #SBATCH --output=logs/%x-%j.out
+#SBATCH --open-mode=append
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@300
 #
 # Segment of one CODa sequence for quick DAAAM runs (default: seq 3, frames 9400-11799 = the
 # OC-NaVQA dev segment, see analysis/README.md). Pulls only the segment's cam0+cam1 images and the
@@ -17,6 +20,10 @@
 # Overrides: SEQ=3 FRAMES=9400-11799 sbatch ...
 # FRAMES=all: whole sequence (cameras, poses, timestamps, calibrations only); no segment folder,
 # seq<SEQ>_raw/ is then the CODa root itself.
+#
+# Slow server: 5 min before the time limit the job requeues itself (same job ID, at most
+# MAX_REQUEUE=4 times). Finished files are skipped on the next run, so it continues where it
+# stopped, and a job waiting with --dependency=afterok:<this job> starts only after the last run.
 #
 # Output: $WS/data/coda/seq<SEQ>_raw/          (extracted files, original names)
 #         $WS/data/coda/segments/seq<SEQ>_<A>_<B>/   (CODA_ROOT for depth, bag and run)
@@ -40,6 +47,20 @@ echo "mode     : $MODE   seq $SEQ   frames $FRAMES"
 echo "raw      : $RAW"
 echo "segment  : $SEG"
 
+MAX_REQUEUE=${MAX_REQUEUE:-4}
+echo "run      : $((${SLURM_RESTART_COUNT:-0} + 1)) (requeues left: $((MAX_REQUEUE - ${SLURM_RESTART_COUNT:-0})))"
+on_timeout() {
+    echo "time limit near, $(date)"
+    if [ "${SLURM_RESTART_COUNT:-0}" -lt "$MAX_REQUEUE" ]; then
+        scontrol requeue "$SLURM_JOB_ID" && echo "requeued" && sleep 600   # Slurm ends this run now
+    else
+        echo "no requeues left"
+    fi
+}
+trap on_timeout USR1
+# Downloads run in the background + wait, so the USR1 trap fires while they run.
+fetch() { apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@" & wait $!; }
+
 INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense_global/$SEQ\.txt\$"
       --include "timestamps/$SEQ\.txt\$" --include "calibrations/$SEQ/")
 
@@ -50,15 +71,13 @@ list)
     ;;
 extract)
     if [ "$FRAMES" = all ]; then
-        apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" \
-            --seq "$SEQ" --dest "$RAW" --workers 8 "${INCL[@]}"
+        fetch --seq "$SEQ" --dest "$RAW" --workers 8 "${INCL[@]}"
         for c in cam0 cam1; do echo "$c images: $(find "$RAW" -path "*/2d_rect/$c/$SEQ/*.png" | wc -l)"; done
         du -sh --apparent-size "$RAW"
         echo "DONE, $(date)"; exit 0
     fi
     if [ -e "$SEG" ]; then echo "segment folder exists already: $SEG (not touching it)"; exit 1; fi
-    apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" \
-        --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers 8 "${INCL[@]}"
+    fetch --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers 8 "${INCL[@]}"
     # The zip may hold the tree under a top folder; the CODa root is the folder holding 2d_rect/.
     CAM0=$(find "$RAW" -type d -path "*/2d_rect/cam0/$SEQ" | head -1)
     SRC=$(dirname "$(dirname "$(dirname "$CAM0")")")
