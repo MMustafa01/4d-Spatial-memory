@@ -1,0 +1,11 @@
+# Build context = repo root; send only what the Dockerfile copies.
+*
+!DAAAM
+!container/daaam.def
+!container/repos.lock.yaml
+!container/pip.lock.txt
+!container/docker/def_section.sh
+!container/docker/entrypoint.sh
+DAAAM/checkpoints
+DAAAM/output
+DAAAM/.git

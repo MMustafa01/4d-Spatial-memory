@@ -55,11 +55,14 @@ if [ "${BAG_ONLY:-0}" = "1" ]; then exit 0; fi
 # ros2 bag play reads the SQLite bag with small random reads; on Lustre that ran at ~100 KB/s
 # and the player never started publishing (8 Dec, job 29561304). A sequential copy to the
 # node's local /tmp (NVMe, bound into the container by default) avoids that.
+# LOCAL_BAG_COPY=0 (Docker runner): the bag already is on a local disk; skip the copy.
 PLAY_BAG=$BAG_DIR
 LOCAL_BAG=/tmp/${USER}_bag_${SLURM_JOB_ID:-$$}
 need_kb=$(( $(du -sk "$BAG_DIR" | cut -f1) + 5*1024*1024 ))
 free_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
-if [ "$free_kb" -gt "$need_kb" ]; then
+if [ "${LOCAL_BAG_COPY:-1}" = "0" ]; then
+    echo "[$(ts)] playing the bag in place (LOCAL_BAG_COPY=0)"
+elif [ "$free_kb" -gt "$need_kb" ]; then
     echo "[$(ts)] copying bag to node-local $LOCAL_BAG ($(du -sh "$BAG_DIR" | cut -f1))"
     COPY_START=$(date +%s)
     cp -r "$BAG_DIR" "$LOCAL_BAG"
