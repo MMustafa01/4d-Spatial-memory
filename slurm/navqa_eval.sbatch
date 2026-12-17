@@ -23,6 +23,9 @@
 #   mkdir -p logs
 #   SEEDS=0 sbatch slurm/navqa_eval.sbatch $WS/runs/20261216_0057_seq0_q100_29640941
 #   SEEDS=0,1,2 sbatch slurm/navqa_eval.sbatch $WS/runs/20261216_0057_seq0_q100_29640941
+# Split run: QUESTIONS = the split's question file (analysis/qa_segment.py); results go to oc_navqa_<split>/:
+#   QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
+#       sbatch slurm/navqa_eval.sbatch $WS/runs/20261217_1104_seq3_seg9400-11799_q100_29652401
 
 set -euo pipefail
 RUN_DIR=${1:?usage: sbatch slurm/navqa_eval.sbatch <run dir>}
@@ -41,10 +44,16 @@ CK=$WS/checkpoints
 MODEL=${MODEL:-gpt-5.6-luna}
 SEEDS=${SEEDS:-0}
 N_SAMPLES=${N_SAMPLES:-20}            # summarize_regions.py default, as in RUNNING.md
+QUESTIONS=${QUESTIONS:-}              # empty: DAAAM's full OC-NaVQA question file
 
 OUT=$(ls -d "$RUN_DIR"/output/coda/out_* | head -1)
 SEQ=$(sed -n "s/^\s*sequence:\s*['\"]\?\([0-9]\+\).*/\1/p" "$OUT/pipeline_config.yaml" | head -1)
 EVAL_DIR=$RUN_DIR/eval_$MODEL
+QA_OUT=oc_navqa; Q_ARGS=
+if [ -n "$QUESTIONS" ]; then
+    QUESTIONS=$(readlink -f "$QUESTIONS"); test -s "$QUESTIONS" || { echo "ERROR: no $QUESTIONS"; exit 1; }
+    QA_OUT=oc_navqa_$(basename "$(dirname "$QUESTIONS")"); Q_ARGS="--questions $QUESTIONS"
+fi
 mkdir -p "$EVAL_DIR/logs"
 for f in dsg.json corrections.yaml background_objects.yaml pipeline_config.yaml; do
     test -s "$OUT/$f" || { echo "ERROR: missing $OUT/$f"; exit 1; }
@@ -57,7 +66,7 @@ test -n "${OPENAI_API_KEY:-}" || { echo "ERROR: OPENAI_API_KEY not set in openai
 export APPTAINERENV_OPENAI_API_KEY=$OPENAI_API_KEY
 
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache
-export EVAL_DIR MODEL SEEDS SEQ N_SAMPLES REPO_DIR
+export EVAL_DIR MODEL SEEDS SEQ N_SAMPLES REPO_DIR QA_OUT Q_ARGS
 export ROS_LOG_DIR=$EVAL_DIR/logs/ros
 export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))   # shared GPU nodes: own DDS domain per job
 
@@ -66,6 +75,7 @@ echo "image    : $IMG"
 echo "run      : $RUN_DIR (sequence $SEQ)"
 echo "eval dir : $EVAL_DIR"
 echo "model    : $MODEL, seeds $SEEDS"
+echo "questions: ${QUESTIONS:-DAAAM full OC-NaVQA} -> $EVAL_DIR/$QA_OUT"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 git rev-parse HEAD > "$EVAL_DIR/repo_commit_$SLURM_JOB_ID.txt"
 
@@ -95,10 +105,10 @@ if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
         --n-samples "$N_SAMPLES" 2>&1 | tee "$EVAL_DIR/logs/summarize_regions.log"
 fi
 step "eval_navqa ($MODEL, seeds $SEEDS)"
-python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$SEEDS" \
-    --out "$EVAL_DIR/oc_navqa" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json" \
+python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$SEEDS" $Q_ARGS \
+    --out "$EVAL_DIR/$QA_OUT" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json" \
     2>&1 | tee -a "$EVAL_DIR/logs/eval_navqa.log"
 '
 echo
 echo "done $(date)"
-ls -la "$EVAL_DIR" "$EVAL_DIR/oc_navqa" 2>/dev/null || true
+ls -la "$EVAL_DIR" "$EVAL_DIR/$QA_OUT" 2>/dev/null || true

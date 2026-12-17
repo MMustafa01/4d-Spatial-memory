@@ -46,6 +46,9 @@ def main():
     p.add_argument("--model", required=True, help="agent (and judge) model, e.g. gpt-5.6-luna")
     p.add_argument("--seeds", default="0", help="comma-separated seeds, e.g. 0 or 0,1,2")
     p.add_argument("--out", required=True, type=Path, help="results folder")
+    p.add_argument("--questions", type=Path,
+                   help="question file instead of DAAAM's human_qa_fullseq_v2_seconds.json, e.g. a split's "
+                        "analysis/results/<split>/segment_questions.json (analysis/qa_segment.py)")
     p.add_argument("--price-in", type=float, default=0.20, help="USD per 1M input tokens (luna, 16 Dec 2026)")
     p.add_argument("--price-out", type=float, default=1.20, help="USD per 1M output tokens (luna, 16 Dec 2026)")
     a, dsg_args = p.parse_known_args()
@@ -58,6 +61,10 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
+    if a.questions:
+        # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
+        ev.QUESTION_FILE = str(a.questions.resolve())
+        print(f"questions {ev.QUESTION_FILE}", flush=True)
     print(f"model {ev.MODEL_NAME}, seeds {ev.SEEDS}, results -> {ev.OUTPUT_DIR}", flush=True)
     ev.main(dsg_args)
 
