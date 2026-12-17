@@ -6,7 +6,7 @@
 #
 #   scripts/docker/coda_extract.sh list                 # size only, writes nothing
 #   scripts/docker/coda_extract.sh extract              # download + segment folder
-# Overrides: SEQ=3 FRAMES=9400-11799 (defaults). The splits:
+# Overrides: SEQ=3 FRAMES=9400-11799 WORKERS=8 (defaults). The splits:
 #   SEQ=3 FRAMES=9400-11799   SEQ=6 FRAMES=4164-9392   SEQ=4 FRAMES=all   SEQ=0 FRAMES=all
 # FRAMES=all: whole sequence; no segment folder, the CODa root is under seq<SEQ>_raw/.
 #
@@ -22,6 +22,7 @@ MODE=${1:-list}
 SEQ=${SEQ:-3}
 FRAMES=${FRAMES:-9400-11799}
 MAX_TRIES=${MAX_TRIES:-20}
+WORKERS=${WORKERS:-8}      # parallel range requests; TACC limits speed per connection
 RAW=$WS/data/coda/seq${SEQ}_raw
 SEG=$WS/data/coda/segments/seq${SEQ}_${FRAMES/-/_}
 RANGE=(--frames "$FRAMES")
@@ -60,7 +61,7 @@ list)
 extract)
     mkdir -p "$RAW"
     if [ "$FRAMES" = all ]; then
-        fetch --seq "$SEQ" --dest "$RAW" --workers 8 "${INCL[@]}"
+        fetch --seq "$SEQ" --dest "$RAW" --workers "$WORKERS" "${INCL[@]}"
         for c in cam0 cam1; do echo "$c images: $(find "$RAW" -path "*/2d_rect/$c/$SEQ/*.png" | wc -l)"; done
         CAM0=$(find "$RAW" -type d -path "*/2d_rect/cam0/$SEQ" | head -1)
         echo "CODA_ROOT for this sequence: $(dirname "$(dirname "$(dirname "$CAM0")")")"
@@ -68,7 +69,7 @@ extract)
         echo "DONE, $(date)"; exit 0
     fi
     if [ -e "$SEG" ]; then echo "segment folder exists already: $SEG (not touching it)"; exit 1; fi
-    fetch --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers 8 "${INCL[@]}"
+    fetch --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers "$WORKERS" "${INCL[@]}"
     if ! docker image inspect "$IMG" >/dev/null 2>&1; then
         echo "download done; image $IMG not built yet: rerun 'extract' once it is, to build the segment folder"
         echo "(finished files are skipped, so the rerun only reads the zip index)"; exit 0
