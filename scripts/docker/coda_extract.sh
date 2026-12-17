@@ -14,6 +14,9 @@
 # 2 min apart); finished files are skipped, so it continues where it stopped. Long downloads:
 # run it with scripts/docker/bg.sh.
 #
+# SKIP_DOWNLOAD=1: no TACC access, only the segment folder from files already in seq<SEQ>_raw/
+# (e.g. relayed by scripts/coda_relay.sh); make_coda_segment.py refuses if a frame is missing.
+#
 # Output: $WS/data/coda/seq<SEQ>_raw/                 (extracted files, original names)
 #         $WS/data/coda/segments/seq<SEQ>_<A>_<B>/    (CODA_ROOT for depth, bag and run)
 set -euo pipefail
@@ -45,6 +48,7 @@ else
 fi
 fetch() {
     local i
+    if [ "${SKIP_DOWNLOAD:-0}" = 1 ]; then echo "SKIP_DOWNLOAD=1: using the files in $RAW"; return 0; fi
     for i in $(seq 1 "$MAX_TRIES"); do
         echo "[$(date +%H:%M:%S)] download, try $i of $MAX_TRIES"
         extract_py "$@" && return 0

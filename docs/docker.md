@@ -75,6 +75,14 @@ QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/pipeline.sh 4 all          # who
 ```
 `WAIT_FOR=<tmux session>` makes it wait for a download already running. The single steps follow.
 
+**If this machine cannot reach TACC** (it refused gib087 from 17 Dec 2026, probably after 32 parallel connections; keep `WORKERS` ≤ 8 and run one download at a time), relay the data through another machine, e.g. the laptop, and skip the download step here:
+```bash
+# on the laptop: download what gib087 lacks, rsync it over, check completeness
+LOCAL=/media/$USER/SSD256/coda scripts/coda_relay.sh 3 9400-11799
+# on gib087
+SKIP_DOWNLOAD=1 QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/pipeline.sh 3 9400-11799
+```
+
 ## 3. Data: CODa (downloads from the TACC server)
 ```bash
 SEQ=3 FRAMES=9400-11799 scripts/docker/coda_extract.sh list                          # size only

@@ -11,6 +11,7 @@
 #   WAIT_FOR=coda_extract-20261217-162819 QUEUE_FIX=1 \
 #       scripts/docker/bg.sh scripts/docker/pipeline.sh 3 9400-11799
 #   QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/pipeline.sh 4 all
+# Data relayed from another machine (scripts/coda_relay.sh; no TACC access here): SKIP_DOWNLOAD=1.
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 . "$D/common.sh"

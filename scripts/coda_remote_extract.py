@@ -6,6 +6,9 @@ Reads the zip's index (a few MB), then fetches only the members whose path match
 the --include regexes. Files named ..._<frame>.<ext> can be thinned with --every N (keeps
 frames divisible by N); other files are always kept. Every file's CRC-32 is checked.
 Files that already exist with the right size are skipped, so a rerun continues.
+--skip-list names files that exist elsewhere (e.g. on the machine the data is relayed to,
+scripts/coda_relay.sh); --manifest writes "<size> <path>" of every selected file, to check
+that copy for completeness.
 
 Segment of sequence 3 (frames 9400-11799, both cameras), size check first:
   python3 coda_remote_extract.py --seq 3 --dest /tmp/coda --frames 9400-11799 --list-only \\
@@ -137,6 +140,10 @@ def main():
     p.add_argument("--list-only", action="store_true",
                    help="print what would be fetched (counts, sizes) and exit; nothing is written")
     p.add_argument("--workers", type=int, default=8, help="parallel range requests")
+    p.add_argument("--skip-list", type=Path,
+                   help="file with one zip path per line: not fetched (present elsewhere)")
+    p.add_argument("--manifest", type=Path,
+                   help="write '<size> <path>' for every selected file (before any skipping)")
     a = p.parse_args()
     lo, hi = (int(x) for x in a.frames.split("-")) if a.frames else (None, None)
 
@@ -168,6 +175,15 @@ def main():
         print(f"  {n:6d} files  {pat}")
     if not all(hits.values()):
         raise SystemExit("ERROR: an --include pattern matched nothing")
+    if a.manifest:
+        a.manifest.parent.mkdir(parents=True, exist_ok=True)
+        a.manifest.write_text("".join(f"{zi.file_size} {zi.filename}\n" for zi in todo))
+        print(f"manifest: {a.manifest} ({len(todo)} files)")
+    if a.skip_list:
+        skip = set(a.skip_list.read_text().split("\n")) - {""}
+        n0 = len(todo)
+        todo = [zi for zi in todo if zi.filename not in skip]
+        print(f"skip list: {n0 - len(todo)} of {n0} selected files present elsewhere")
     total = sum(zi.compress_size for zi in todo)
     print(f"{'would fetch' if a.list_only else 'fetching'} {len(todo)} files, {total / 1e9:.2f} GB "
           f"({100 * total / hf.size:.1f}% of the zip)")
