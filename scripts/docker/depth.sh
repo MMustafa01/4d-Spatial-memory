@@ -7,10 +7,13 @@
 #
 #   CODA_ROOT=$WS/data/coda/segments/seq3_9400_11799 scripts/docker/bg.sh scripts/docker/depth.sh 3
 # Whole sequence: CODA_ROOT = the folder holding 2d_rect/ (coda_extract.sh prints it).
+# SETUP_ONLY=1: steps 1-3 only (code, venv, weights; no CODa data needed), e.g. while the
+# CODa download is still running.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 SEQ=${1:?usage: CODA_ROOT=<folder> depth.sh <seq>}
-CODA_ROOT=${CODA_ROOT:?set CODA_ROOT (segment folder, or the CODa root of a whole sequence)}
+SETUP_ONLY=${SETUP_ONLY:-0}
+[ "$SETUP_ONLY" = 1 ] || CODA_ROOT=${CODA_ROOT:?set CODA_ROOT (segment folder, or the CODa root of a whole sequence)}
 
 FS_REPO=https://github.com/nicogorlo/FoundationStereo.git
 FS_COMMIT=132a18ef5af47a27ae99f7f639f7cad3c979eb9b   # as on Marvin (master on 7 Dec 2026)
@@ -30,7 +33,7 @@ run_gpu() { img_exec --gpu --name "daaam-depth-$JOB_ID" -- "$@"; }
 
 echo "host     : $(hostname -s), $(date)"
 echo "image    : $IMG"
-echo "coda     : $CODA_ROOT (sequence $SEQ)"
+echo "coda     : ${CODA_ROOT:-(setup only)} (sequence $SEQ)"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 echo
 
@@ -59,6 +62,7 @@ test -s "$CKPT" || { echo "ERROR: $CKPT missing after download (Google Drive may
 test -s "$(dirname "$CKPT")/cfg.yaml" || { echo "ERROR: cfg.yaml missing next to $CKPT"; exit 1; }
 sha256sum "$CKPT"
 echo
+[ "$SETUP_ONLY" = 1 ] && { echo "SETUP_ONLY: FoundationStereo ready, $(date)"; exit 0; }
 
 # --- 4. Depth estimation ---
 OUT=$CODA_ROOT/3d_raw_estimated/cam0/$SEQ

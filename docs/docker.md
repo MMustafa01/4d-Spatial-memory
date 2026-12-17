@@ -67,6 +67,14 @@ scripts/docker/bg.sh scripts/docker/download_models.sh
 ```
 DAM-3B, OpenCLIP ViT-L-14, PE-Core-L14-336 and sentence-t5-xl (eval) into `$WS/cache`, so runs don't download on GPU time. `build_bag.sh` calls it too (skipped once downloaded).
 
+## Steps 3–6 in one go
+Once the image, engines and models exist, `pipeline.sh` runs data, depth, bag and run for one sequence or split, in order, and stops at the first failure. A rerun continues where it stopped (finished downloads, depth maps and the bag are kept).
+```bash
+QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/pipeline.sh 3 9400-11799   # split
+QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/pipeline.sh 4 all          # whole sequence
+```
+`WAIT_FOR=<tmux session>` makes it wait for a download already running. The single steps follow.
+
 ## 3. Data: CODa (downloads from the TACC server)
 ```bash
 SEQ=3 FRAMES=9400-11799 scripts/docker/coda_extract.sh list                          # size only
