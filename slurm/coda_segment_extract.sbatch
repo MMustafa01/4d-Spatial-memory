@@ -15,6 +15,8 @@
 #   sbatch slurm/coda_segment_extract.sbatch list      # size only, writes nothing (use --time=00:10)
 #   sbatch slurm/coda_segment_extract.sbatch extract   # download + build the segment folder
 # Overrides: SEQ=3 FRAMES=9400-11799 sbatch ...
+# FRAMES=all: whole sequence (cameras, poses, timestamps, calibrations only); no segment folder,
+# seq<SEQ>_raw/ is then the CODa root itself.
 #
 # Output: $WS/data/coda/seq<SEQ>_raw/          (extracted files, original names)
 #         $WS/data/coda/segments/seq<SEQ>_<A>_<B>/   (CODA_ROOT for depth, bag and run)
@@ -29,6 +31,8 @@ WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
 RAW=$WS/data/coda/seq${SEQ}_raw
 SEG=$WS/data/coda/segments/seq${SEQ}_${FRAMES/-/_}
+RANGE=(--frames "$FRAMES")
+if [ "$FRAMES" = all ]; then RANGE=(); SEG="(none, whole sequence)"; fi
 
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "repo     : $(git -C "$REPO_DIR" rev-parse --short HEAD) ($(git -C "$REPO_DIR" branch --show-current 2>/dev/null || echo detached))"
@@ -42,9 +46,16 @@ INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense_global/$SEQ\.txt\
 case "$MODE" in
 list)
     apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" \
-        --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --list-only "${INCL[@]}"
+        --seq "$SEQ" --dest "$RAW" "${RANGE[@]}" --list-only "${INCL[@]}"
     ;;
 extract)
+    if [ "$FRAMES" = all ]; then
+        apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" \
+            --seq "$SEQ" --dest "$RAW" --workers 8 "${INCL[@]}"
+        for c in cam0 cam1; do echo "$c images: $(find "$RAW" -path "*/2d_rect/$c/$SEQ/*.png" | wc -l)"; done
+        du -sh --apparent-size "$RAW"
+        echo "DONE, $(date)"; exit 0
+    fi
     if [ -e "$SEG" ]; then echo "segment folder exists already: $SEG (not touching it)"; exit 1; fi
     apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" \
         --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers 8 "${INCL[@]}"
