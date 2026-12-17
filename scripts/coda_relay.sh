@@ -40,7 +40,7 @@ echo "remote has $(wc -l < "$HAS") files"
 # --- 2. Download the rest here ---
 for i in $(seq 1 "$MAX_TRIES"); do
     echo "[$(date +%H:%M:%S)] download, try $i of $MAX_TRIES"
-    python3 "$REPO_DIR/scripts/coda_remote_extract.py" --seq "$SEQ" --dest "$RAW" "${RANGE[@]}" \
+    python3 -u "$REPO_DIR/scripts/coda_remote_extract.py" --seq "$SEQ" --dest "$RAW" "${RANGE[@]}" \
         --workers "$WORKERS" --skip-list "$HAS" --manifest "$MAN" "${INCL[@]}" && break
     [ "$i" -lt "$MAX_TRIES" ] || { echo "ERROR: download still failing after $MAX_TRIES tries"; exit 1; }
     echo "[$(date +%H:%M:%S)] download failed; retrying in 10 min"; sleep 600

@@ -42,9 +42,9 @@ INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense_global/$SEQ\.txt\
 # The downloader needs only python3 + requests: use the host's if it has them (the download can
 # then start before the image is built), else the image's.
 if python3 -c "import requests" 2>/dev/null; then
-    extract_py() { python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
+    extract_py() { python3 -u "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
 else
-    extract_py() { img_exec -- python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
+    extract_py() { img_exec -- python3 -u "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
 fi
 fetch() {
     local i
