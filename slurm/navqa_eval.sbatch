@@ -47,7 +47,11 @@ N_SAMPLES=${N_SAMPLES:-20}            # summarize_regions.py default, as in RUNN
 QUESTIONS=${QUESTIONS:-}              # empty: DAAAM's full OC-NaVQA question file
 
 OUT=$(ls -d "$RUN_DIR"/output/coda/out_* | head -1)
-SEQ=$(sed -n "s/^\s*sequence:\s*['\"]\?\([0-9]\+\).*/\1/p" "$OUT/pipeline_config.yaml" | head -1)
+# The sequence comes from the run folder name (<date>_seq<N>...): DAAAM's ROS node never sets dataset.sequence,
+# so pipeline_config.yaml records its default '0' for every ROS run. SEQ=<n> overrides.
+SEQ=${SEQ:-$(basename "$RUN_DIR" | sed -n 's/.*_seq\([0-9]\+\).*/\1/p')}
+test -n "$SEQ" || { echo "ERROR: no _seq<N> in $RUN_DIR; give SEQ=<n>"; exit 1; }
+REC_SEQ=$(sed -n "s/^\s*sequence:\s*['\"]\?\([0-9]\+\).*/\1/p" "$OUT/pipeline_config.yaml" | head -1)
 EVAL_DIR=$RUN_DIR/eval_$MODEL
 QA_OUT=oc_navqa; Q_ARGS=
 if [ -n "$QUESTIONS" ]; then
@@ -59,6 +63,14 @@ for f in dsg.json corrections.yaml background_objects.yaml pipeline_config.yaml;
     test -s "$OUT/$f" || { echo "ERROR: missing $OUT/$f"; exit 1; }
     ln -sfn "$OUT/$f" "$EVAL_DIR/$f"
 done
+# eval_navqa.py refuses a DSG whose pipeline_config.yaml records another sequence. If the recorded one is
+# the ROS node's default, use a copy with the true sequence (the run's own file is not changed).
+if [ "$REC_SEQ" != "$SEQ" ]; then
+    rm -f "$EVAL_DIR/pipeline_config.yaml"
+    sed "0,/^\(\s*sequence:\s*\).*/s//\1'$SEQ'  # set by navqa_eval.sbatch; the run recorded '$REC_SEQ' (ROS node default)/" \
+        "$OUT/pipeline_config.yaml" > "$EVAL_DIR/pipeline_config.yaml"
+    echo "pipeline_config.yaml: sequence $REC_SEQ -> $SEQ (copy in $EVAL_DIR)"
+fi
 
 test -s "$WS/secrets/openai.env" || { echo "ERROR: no $WS/secrets/openai.env"; exit 1; }
 set -a; . "$WS/secrets/openai.env"; set +a
