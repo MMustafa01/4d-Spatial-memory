@@ -1,4 +1,5 @@
-# Build context = repo root; send only what the Dockerfile copies.
+# Docker build context = repo root (scripts/docker/build_image.sh); send only what
+# container/docker/Dockerfile copies. At the root so the classic builder reads it too.
 *
 !DAAAM
 !container/daaam.def

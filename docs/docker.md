@@ -17,7 +17,7 @@ Both runners use the same in-image scripts, the same run-folder layout and the s
 
 ## Prerequisites
 - Docker with the NVIDIA container toolkit. Check that `docker run --rm --gpus all ubuntu nvidia-smi` shows the GPU.
-- Your user in the `docker` group. No sudo is needed for anything below.
+- Your user in the `docker` group. No sudo is needed for anything below. The `buildx` plugin is optional: without it, `build_image.sh` falls back to the classic builder (gib087 has no buildx).
 - A GPU with at least 24 GB and an NVIDIA driver that supports CUDA 12.8 (gib087: driver 620.73).
 - Disk: about 45 GB for the image (Docker's storage, `/var/lib/docker` on gib087). The workspace needs data + depth + bags: about 10 GB per 4-minute split before bags, and 30–60 GB per whole sequence. Keep the workspace off `/tmp`, which can be cleared at reboot.
 - gib087 only: you need the CS VPN, and you log in with `ssh gib087`.

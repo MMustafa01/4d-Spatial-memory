@@ -29,8 +29,15 @@ echo "docker     : $(docker version -f '{{.Server.Version}}'), root $(docker inf
 echo
 
 START=$(date +%s)
-# --progress=plain: full build log (this script's output is the log, like the Slurm .out).
-DOCKER_BUILDKIT=1 docker build --progress=plain \
+# BuildKit if the buildx plugin is there (--progress=plain: full log, like the Slurm .out);
+# otherwise the classic builder (gib087 has no buildx, Dec 2026; deprecated but needs no install).
+if docker buildx version >/dev/null 2>&1; then
+    BUILD=(env DOCKER_BUILDKIT=1 docker build --progress=plain)
+else
+    echo "no docker buildx: using the classic builder"
+    BUILD=(env DOCKER_BUILDKIT=0 docker build)
+fi
+"${BUILD[@]}" \
     -f container/docker/Dockerfile \
     --build-arg REPO_COMMIT="$REPO_COMMIT" --build-arg DAAAM_COMMIT="$DAAAM_COMMIT" \
     --label repo_commit="$REPO_COMMIT" --label daaam_commit="$DAAAM_COMMIT" \
