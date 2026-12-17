@@ -35,7 +35,13 @@ echo "segment  : $SEG"
 
 INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense_global/$SEQ\.txt\$"
       --include "timestamps/$SEQ\.txt\$" --include "calibrations/$SEQ/")
-extract_py() { img_exec -- python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
+# The downloader needs only python3 + requests: use the host's if it has them (the download can
+# then start before the image is built), else the image's.
+if python3 -c "import requests" 2>/dev/null; then
+    extract_py() { python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
+else
+    extract_py() { img_exec -- python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@"; }
+fi
 fetch() {
     local i
     for i in $(seq 1 "$MAX_TRIES"); do
@@ -63,6 +69,10 @@ extract)
     fi
     if [ -e "$SEG" ]; then echo "segment folder exists already: $SEG (not touching it)"; exit 1; fi
     fetch --seq "$SEQ" --dest "$RAW" --frames "$FRAMES" --workers 8 "${INCL[@]}"
+    if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+        echo "download done; image $IMG not built yet: rerun 'extract' once it is, to build the segment folder"
+        echo "(finished files are skipped, so the rerun only reads the zip index)"; exit 0
+    fi
     # The zip may hold the tree under a top folder; the CODa root is the folder holding 2d_rect/.
     CAM0=$(find "$RAW" -type d -path "*/2d_rect/cam0/$SEQ" | head -1)
     SRC=$(dirname "$(dirname "$(dirname "$CAM0")")")
