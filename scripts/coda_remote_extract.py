@@ -200,7 +200,7 @@ def main():
             done += 1
             if done % 100 == 0 or done == len(todo):
                 dt = max(time.time() - t0, 1e-6)
-                print(f"  {done}/{len(todo)} files, {got / 1e9:.2f} GB, {got / dt / 1e6:.0f} MB/s", flush=True)
+                print(f"  {done}/{len(todo)} files, {got / 1e9:.2f} GB, {got / dt / 1e6:.1f} MB/s", flush=True)
     print(f"done in {(time.time() - t0) / 60:.1f} min")
 
 
