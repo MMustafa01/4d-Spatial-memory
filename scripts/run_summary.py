@@ -5,7 +5,7 @@
 
 Reads what reference_run.sbatch / scripts/docker/run.sh leave behind (standard library only):
   frames      DAAAM: `process_frame` count in performance_statistics.csv
-              Hydra: rows of Hydra's active_window timing CSV (one per integrated frame)
+              Hydra: rows of Hydra's active_window_all timing CSV (one per integrated frame)
               input: images in <CODA_ROOT>/2d_rect/cam0/<seq> (provenance/data_paths.txt)
   lag         output/label_lag.csv: label arrival (sim time) minus camera stamp
   per stage   mean / p95 ms of the main operations in performance_statistics.csv
@@ -38,8 +38,13 @@ def perf_stats(run):
 
 
 def hydra_frames(run):
-    f = first(p for p in run.glob("hydra/**/*.csv") if "active_window" in p.name)
-    if not f:
+    # One row per integrated frame in active_window_{all,update_map,...}_timing_raw.csv; NOT in
+    # active_window_extract_object (only frames that extracted objects: 827 vs 1104 on seq 3, gib087).
+    for name in ("active_window_all_timing_raw.csv", "active_window_update_map_timing_raw.csv"):
+        f = first(run.glob(f"hydra/**/{name}"))
+        if f:
+            break
+    else:
         return None
     with open(f) as fh:
         return sum(1 for _ in fh) - 1
