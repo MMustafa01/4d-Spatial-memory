@@ -25,12 +25,13 @@ from coda_common import load_poses                      # noqa: E402
 from b_seq0_headroom import load_tracks                  # noqa: E402
 
 SCORES = [("qwen", "p_yes", "Qwen3.5-4B (prompt v1)"),
-          ("qwen_strict", "p_yes_strict", "Qwen3.5-4B (prompt v2, one word)"), ("img_diff", "img_diff", "Image difference"),
+          ("qwen_strict", "p_yes_strict", "Qwen3.5-4B (prompt v2, one word)"),
+          ("qwen_map", "p_yes_map", "Qwen3.5-4B (prompt v3, + map counts)"), ("img_diff", "img_diff", "Image difference"),
           ("hist_diff", "hist_diff", "Histogram difference"),
           ("map_view", "map_view_score", "Map state: known objects in view"),
           ("map_near", "map_near_score", "Map state: known objects within 10 m"),
           ("combo", "combo_score", "Histogram + map state (rank mean)"), ("motion", "ang", "Motion gate (turn rate)")]
-COLORS = {"qwen": "#257de0", "qwen_strict": "#6a4ce2", "img_diff": "#f47230", "hist_diff": "#00b894", "motion": "#f2a600",
+COLORS = {"qwen": "#257de0", "qwen_strict": "#6a4ce2", "qwen_map": "#0e3d7e", "img_diff": "#f47230", "hist_diff": "#00b894", "motion": "#f2a600",
           "map_view": "#008a17", "map_near": "#ec4647", "combo": "#ee7fac", "uniform": "#6b6b6b", "random": "#ababab", "oracle": "#2b2b2b"}
 
 
@@ -143,7 +144,7 @@ def main():
     names = {k: n for k, _, n in SCORES} | {"uniform": "Uniform (evenly spread windows)", "random": "Random",
                                             "oracle": "Oracle (knows the future)"}
     table = []
-    for k in ["uniform", "random", "motion", "img_diff", "hist_diff", "map_view", "map_near", "combo", "qwen", "qwen_strict", "oracle"]:
+    for k in ["uniform", "random", "motion", "img_diff", "hist_diff", "map_view", "map_near", "combo", "qwen", "qwen_strict", "qwen_map", "oracle"]:
         if k not in curves:
             continue
         f, r = curves[k]

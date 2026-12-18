@@ -1,0 +1,13 @@
+policy,roc_auc,avg_precision,frames_at_90,frames_at_95
+Uniform (evenly spread windows),,,3938,4535
+Random,0.5,0.655,4128,4715
+Motion gate (turn rate),0.615,0.74,4130,4527
+Image difference,0.617,0.713,3764,4342
+Histogram difference,0.642,0.74,3431,4095
+Map state: known objects in view,0.483,0.655,4767,5101
+Map state: known objects within 10 m,0.464,0.625,4830,5095
+Histogram + map state (rank mean),0.585,0.709,4155,4492
+Qwen3.5-4B (prompt v1),0.591,0.706,4167,4464
+"Qwen3.5-4B (prompt v2, one word)",0.554,0.663,4346,4635
+"Qwen3.5-4B (prompt v3, + map counts)",0.547,0.67,4338,4669
+Oracle (knows the future),,,1633,2055

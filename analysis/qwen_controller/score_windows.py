@@ -40,6 +40,10 @@ PROMPT = (
 )
 # v2 (18 Dec, after the 20-window test showed first tokens "Based"/"To" with only 20-40 % of the
 # probability on yes/no): same question, stricter answer format. Chosen before looking at any labels.
+# v3 (18 Dec, afternoon): v1 plus the map-state counts from map_state.py (causal: objects first seen before
+# the window). Wording fixed before any v3 score was seen.
+MAP_LINE = ("Objects already in the robot's map: {kv} within 20 m in the camera's viewing direction, "
+            "{kn} within 10 m around the robot. Objects already in the map do not need to be processed again.\n")
 STRICT_SUFFIX = "\nReply with exactly one word, yes or no, and nothing else."
 
 
@@ -53,9 +57,11 @@ def parse_args():
     p.add_argument("--video-stride", type=int, default=2, help="data frames per video frame")
     p.add_argument("--crop-top", type=int, default=86, help="rows of text overlay to cut")
     p.add_argument("--gpu-mem", type=float, default=0.5)
+    p.add_argument("--max-seqs", type=int, default=256, help="vLLM max_num_seqs; lower it when --gpu-mem is small")
     p.add_argument("--latency-samples", type=int, default=60)
     p.add_argument("--limit", type=int, default=0, help="score only the first N windows (debug)")
     p.add_argument("--no-model", action="store_true", help="features only")
+    p.add_argument("--map-csv", type=Path, help="scores CSV with known_in_view, known_nearby per window (v3)")
     p.add_argument("--strict", action="store_true", help="append STRICT_SUFFIX to the prompt (v2)")
     return p.parse_args()
 
@@ -111,15 +117,22 @@ def main():
     if not a.no_model:
         from vllm import LLM, SamplingParams
         t0 = time.time()
-        llm = LLM(model=a.model, max_model_len=4096, gpu_memory_utilization=a.gpu_mem,
+        llm = LLM(model=a.model, max_model_len=4096, gpu_memory_utilization=a.gpu_mem, max_num_seqs=a.max_seqs,
                   limit_mm_per_prompt={"image": 2}, seed=0)
         timing["load_s"] = time.time() - t0
         sp = SamplingParams(temperature=0.0, max_tokens=1, logprobs=20)
         tok = llm.get_tokenizer()
+        mapc = None
+        if a.map_csv:
+            mapc = {int(m["window"]): (int(m["known_in_view"]), int(m["known_nearby"]))
+                    for m in csv.DictReader(open(a.map_csv))}
 
         def conv(r):
             f_now, f_prev = r["frame"], max(0, r["frame"] - W)
             rev = "The robot is revisiting a place it passed before." if r["revisit"] else ""
+            if mapc is not None:
+                kv, kn = mapc[r["window"]]
+                rev = (rev + "\n" if rev else "") + MAP_LINE.format(kv=kv, kn=kn).rstrip("\n")
             return [{"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": b64jpg(vframe(f_prev))}},
                 {"type": "image_url", "image_url": {"url": b64jpg(vframe(f_now))}},
@@ -157,7 +170,8 @@ def main():
                       gpu=__import__("torch").cuda.get_device_name(0), model=a.model,
                       image_px=list(vid[0].shape[:2]))
         print(json.dumps(timing, indent=1), flush=True)
-        json.dump(dict(prompt=PROMPT + (STRICT_SUFFIX if a.strict else "")), open(a.out / "prompt.json", "w"), indent=1)
+        json.dump(dict(prompt=PROMPT + (STRICT_SUFFIX if a.strict else ""),
+                       map_line=MAP_LINE if a.map_csv else None, example=convs[len(convs) // 2][0]["content"][2]["text"]), open(a.out / "prompt.json", "w"), indent=1)
 
     keys = ["window", "frame", "speed", "ang", "revisit", "img_diff", "hist_diff", "p_yes", "answer", "p_mass"]
     with open(a.out / "scores.csv", "w", newline="") as f:
