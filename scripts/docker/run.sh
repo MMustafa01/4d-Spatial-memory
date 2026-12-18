@@ -32,7 +32,16 @@ if [ "$QUEUE_FIX" = "1" ]; then
     EXTRA_MOUNTS=(-v "$REPO_DIR/overrides/daaam_node.py:/opt/ros2_ws/src/daaam_ros/src/daaam_ros/nodes/daaam_node.py:ro"
                   -v "$REPO_DIR/overrides/coda_dataset_input_config.yaml:/opt/ros2_ws/src/daaam_ros/config/hydra_ros_config/coda_dataset_input_config.yaml:ro")
 fi
-RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}${RATE_TAG}${Q_TAG}_${JOB_ID}
+# SCHEDULE=<csv t_start,t_end>: process only frames inside these intervals (others get empty labels;
+# needs QUEUE_FIX=1, whose node override implements it). Made by analysis/qwen_controller/make_schedule.py.
+if [ -n "${SCHEDULE:-}" ]; then
+    [ "$QUEUE_FIX" = "1" ] || { echo "ERROR: SCHEDULE needs QUEUE_FIX=1 (the node override reads it)"; exit 1; }
+    SCHEDULE=$(readlink -f "$SCHEDULE"); [ -f "$SCHEDULE" ] || { echo "ERROR: no schedule file $SCHEDULE"; exit 1; }
+    case "$SCHEDULE" in "$REPO_DIR"/*|"$WS"/*) ;; *) echo "ERROR: schedule must be inside the repo or \$WS (mounted)"; exit 1 ;; esac
+    export DAAAM_SCHEDULE=$SCHEDULE
+    SCHED_TAG=_sched-$(basename "$SCHEDULE" .csv)
+fi
+RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}${SCHED_TAG:-}${RATE_TAG}${Q_TAG}_${JOB_ID}
 
 # Inputs must exist before we hold the GPU.
 for f in "$CK/fastsam/FastSAM-x-640x480.engine" "$CK/reid_weights/clip_general.engine" \
@@ -59,6 +68,7 @@ git rev-parse HEAD > "$P/repo_commit.txt"
 echo "$PLAY_RATE" > "$P/play_rate.txt"
 echo "$QUEUE_FIX" > "$P/queue_fix.txt"
 [ "$QUEUE_FIX" = "1" ] && cp -r "$REPO_DIR/overrides" "$P/overrides"
+[ -n "${SCHEDULE:-}" ] && cp "$SCHEDULE" "$P/schedule.csv" && echo "schedule : $SCHEDULE"
 machine_info > "$P/machine.txt"
 NAME=$(docker image inspect -f '{{index .Config.Labels "daaam_commit"}} {{index .Config.Labels "repo_commit"}}' "$IMG" \
        | awk '{printf "daaam-%.7s-%.7s", $1, $2}')

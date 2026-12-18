@@ -14,3 +14,15 @@ Why: DAAAM RUNNING.md (commit 508e8d5) says playback needs `input_queue_size: 10
 frames of CODa seq 0 at 1x (report `latex/reports/seq0_reference_run`). Hydra's queue is larger
 than DAAAM's because DAAAM can lag by up to its own queue length (~10 s at 1x).
 Changed lines are marked `QUEUE_FIX`. Diff against the image's copy to check nothing else differs.
+
+## Frame schedule (`SCHEDULE`, 18 Dec)
+
+`daaam_node.py` also reads `DAAAM_SCHEDULE` (a CSV `t_start,t_end` in camera-stamp seconds).
+If set, frames outside the intervals skip FastSAM, Bot-SORT and track processing: the node
+publishes an all-zero label image (Hydra integrates geometry with no objects) and counts the frame
+as skipped. Unset, the node behaves as before. Set via `SCHEDULE=<csv> QUEUE_FIX=1` with
+`scripts/docker/run.sh` or `pipeline.sh` (Docker runner only; the sbatch does not forward it).
+The run folder gets `_sched-<name>` and `provenance/schedule.csv`; counts are logged every 500
+frames and at shutdown (`[Shutdown] SCHEDULE final counts`). Lines are marked `SCHEDULE`.
+`schedules/seq0_oracle95.csv` is the 95 %-recall oracle of
+`analysis/qwen_controller` (150 intervals, 3180 of 8213 camera frames), made by `make_schedule.py`.

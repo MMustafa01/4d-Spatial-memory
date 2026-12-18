@@ -42,7 +42,7 @@ img_exec() {
     local envs=()
     for v in HF_HOME TORCH_HOME XDG_CACHE_HOME YOLO_CONFIG_DIR ROS_DOMAIN_ID ROS_LOG_DIR \
              RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE RECORD_OUTPUTS BAG_ONLY LOCAL_BAG_COPY \
-             XFORMERS_DISABLED; do
+             XFORMERS_DISABLED DAAAM_SCHEDULE; do
         [ -n "${!v+x}" ] && envs+=(-e "$v")
     done
     docker run --rm --init --network host --shm-size 16g \

@@ -76,6 +76,9 @@ class DaaamNode(Node):
 		self._initialize_pipeline()
 
 		self._initialize_ros_components()
+
+		# SCHEDULE (4d-Spatial-memory): optional frame schedule, for runs with a fixed set of processed windows
+		self._load_schedule()
 		
 		# For velocity computation using EMA
 		self.transforms_history = deque(maxlen=10)
@@ -472,11 +475,42 @@ class DaaamNode(Node):
 			self.logger.error(f"Failed to start pipeline orchestrator: {e}")
 			raise
 
+	def _load_schedule(self) -> None:
+		"""SCHEDULE: read DAAAM_SCHEDULE (CSV t_start,t_end in header time, s). Frames outside every interval
+		skip segmentation and tracking: they get an empty label image, so Hydra still integrates their depth."""
+		self.schedule = None
+		self.sched_counts = {"processed": 0, "skipped": 0}
+		path = os.environ.get("DAAAM_SCHEDULE", "")
+		if not path:
+			return
+		rows = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+		self.schedule = (rows[:, 0].copy(), rows[:, 1].copy())
+		self.logger.info(f"SCHEDULE: {len(rows)} intervals from {path}; frames outside them skip segmentation + tracking")
+
+	def _scheduled(self, timestamp: float) -> bool:
+		"""SCHEDULE: True if the frame lies in a scheduled interval (or no schedule is set)."""
+		if self.schedule is None:
+			return True
+		starts, ends = self.schedule
+		i = np.searchsorted(starts, timestamp, side="right") - 1
+		return bool(i >= 0 and timestamp < ends[i])
+
 	def synchronized_callback(self, rgb_msg: Image, depth_msg: Image) -> None:
 		"""Process synchronized RGB and depth image pairs."""
 		try:
 			# timestamp
 			timestamp: float = rgb_msg.header.stamp.sec + rgb_msg.header.stamp.nanosec * 1e-9
+
+			# SCHEDULE: skipped frame -> empty labels, no segmentation / tracking / orchestrator call
+			if not self._scheduled(timestamp):
+				self.sched_counts["skipped"] += 1
+				h, w = rgb_msg.height, rgb_msg.width
+				self._publish_segmentation_results(np.zeros((h, w), np.uint16), np.zeros((h, w, 3), np.uint8), rgb_msg.header)
+				if (self.sched_counts["skipped"] + self.sched_counts["processed"]) % 500 == 0:
+					self.logger.info(f"SCHEDULE: {self.sched_counts}")
+				return
+			if self.schedule is not None:
+				self.sched_counts["processed"] += 1
 			
 			# tf2 transform (optional - can fail)
 			transform, success = self._get_camera_transform_tf2(rgb_msg.header.stamp)
@@ -642,6 +676,8 @@ class DaaamNode(Node):
 	def destroy_node(self) -> None:
 		"""Cleanup when node is destroyed."""
 		print("[Shutdown] Shutting down MMLLM Grounded SAM Node")
+		if getattr(self, "schedule", None) is not None:
+			print(f"[Shutdown] SCHEDULE final counts: {self.sched_counts}", flush=True)  # SCHEDULE
 
 		try:
 			# Publish final semantic update before stopping
