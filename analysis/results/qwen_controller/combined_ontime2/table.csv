@@ -1,0 +1,9 @@
+policy,roc_auc,avg_precision,frames_at_90,frames_at_95
+Uniform (evenly spread windows),,,3979,4558
+Random,0.5,0.655,4161,4706
+Motion gate (turn rate),0.615,0.74,3960,4737
+Image difference,0.617,0.713,3825,4379
+Histogram difference,0.642,0.74,3585,4227
+Qwen3.5-4B (prompt v1),0.591,0.706,4190,4583
+"Qwen3.5-4B (prompt v2, one word)",0.554,0.663,4293,4770
+Oracle (knows the future),,,1633,2055

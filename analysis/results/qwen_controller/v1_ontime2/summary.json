@@ -1,0 +1,75 @@
+{
+ "on_time": 2,
+ "reference_objects": 1253,
+ "windows": 822,
+ "positive_windows": 538,
+ "processed_frames": 5417,
+ "mean_processed_frames_per_window": 6.590024330900243,
+ "table": [
+  {
+   "policy": "Uniform (evenly spread windows)",
+   "frames_at_90": 3979,
+   "frames_at_95": 4558
+  },
+  {
+   "policy": "Random",
+   "roc_auc": 0.5,
+   "avg_precision": 0.655,
+   "frames_at_90": 4117,
+   "frames_at_95": 4739
+  },
+  {
+   "policy": "Motion gate (turn rate)",
+   "roc_auc": 0.615,
+   "avg_precision": 0.74,
+   "frames_at_90": 3970,
+   "frames_at_95": 4737
+  },
+  {
+   "policy": "Image difference",
+   "roc_auc": 0.617,
+   "avg_precision": 0.713,
+   "frames_at_90": 3825,
+   "frames_at_95": 4379
+  },
+  {
+   "policy": "Histogram difference",
+   "roc_auc": 0.642,
+   "avg_precision": 0.74,
+   "frames_at_90": 3585,
+   "frames_at_95": 4227
+  },
+  {
+   "policy": "Qwen3.5-4B",
+   "roc_auc": 0.591,
+   "avg_precision": 0.706,
+   "frames_at_90": 4190,
+   "frames_at_95": 4583
+  },
+  {
+   "policy": "Oracle (knows the future)",
+   "frames_at_90": 1633,
+   "frames_at_95": 2055
+  }
+ ],
+ "timing": {
+  "load_s": 76.42010283470154,
+  "batched_total_s": 25.693464279174805,
+  "batched_per_window_ms": 31.257255814081272,
+  "single_call_ms_mean": 46.64498964945475,
+  "single_call_ms_p50": 46.8134880065918,
+  "single_call_ms_p95": 47.623229026794434,
+  "single_call_n": 60,
+  "gpu": "NVIDIA RTX 5000 Ada Generation",
+  "model": "Qwen/Qwen3.5-4B",
+  "image_px": [
+   316,
+   480
+  ]
+ },
+ "frontend_ms_per_frame": 96.1,
+ "saved_ms_per_skipped_window": 633.3013381995133,
+ "breakeven_skip_share": 0.07365370454145456,
+ "qwen_answer_yes_share": 0.1386861313868613,
+ "qwen_p_yes_mean": 0.8649804315208557
+}

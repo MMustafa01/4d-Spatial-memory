@@ -1,0 +1,3 @@
+{
+ "prompt": "You control the perception front end (object segmenter + tracker) of a robot that builds a map of objects while it walks around a university campus. The front end runs on 1-second windows. Processing a window costs GPU time; skipping it saves that time, but objects seen only in that window are missed.\nImage 1: camera view 1 second ago. Image 2: current camera view.\nRobot speed: {v:.1f} m/s. Turn rate: {a:.0f} deg/s. {rev}\nWill the camera see objects in the next second that it has not already seen in the last seconds (new objects entering the view, a new room or street, people, signs, furniture)? Answer with one word: yes (process the window) or no (skip it).\nReply with exactly one word, yes or no, and nothing else."
+}

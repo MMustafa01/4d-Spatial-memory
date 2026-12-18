@@ -24,9 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from coda_common import load_poses                      # noqa: E402
 from b_seq0_headroom import load_tracks                  # noqa: E402
 
-SCORES = [("qwen", "p_yes", "Qwen3.5-4B"), ("img_diff", "img_diff", "Image difference"),
+SCORES = [("qwen", "p_yes", "Qwen3.5-4B (prompt v1)"),
+          ("qwen_strict", "p_yes_strict", "Qwen3.5-4B (prompt v2, one word)"), ("img_diff", "img_diff", "Image difference"),
           ("hist_diff", "hist_diff", "Histogram difference"), ("motion", "ang", "Motion gate (turn rate)")]
-COLORS = {"qwen": "#257de0", "img_diff": "#f47230", "hist_diff": "#00b894", "motion": "#f2a600",
+COLORS = {"qwen": "#257de0", "qwen_strict": "#6a4ce2", "img_diff": "#f47230", "hist_diff": "#00b894", "motion": "#f2a600",
           "uniform": "#6b6b6b", "random": "#ababab", "oracle": "#2b2b2b"}
 
 
@@ -43,6 +44,9 @@ def parse_args():
     p.add_argument("--min-obs", type=int, default=8)
     p.add_argument("--draws", type=int, default=20)
     p.add_argument("--targets", default="0.9,0.95")
+    p.add_argument("--on-time", type=int, default=1,
+                   help="windows processed per pick (a pick of window w also processes w+1..w+on_time-1); "
+                        "exploratory, added 18 Dec after the oracle was seen to pick runs of ~2 windows")
     p.add_argument("--frontend-ms", type=float, default=96.1, help="FastSAM 26.5 + tracker 69.6 ms (A40, run 29561311)")
     return p.parse_args()
 
@@ -91,10 +95,23 @@ def main():
     print(f"{len(ref)} reference objects, {n_win} windows, {y.sum()} positive, {int(processed.sum())} processed frames")
 
     def evaluate(order):
-        """recall and frames for each prefix of the window order (k = 1..n)."""
-        cum = np.cumsum(obs[:, order], axis=1)                 # objects x k
-        rec = (cum >= a.min_obs).mean(axis=0)
-        return np.cumsum(cost_w[order]), rec
+        """recall and frames for each prefix of the window order (k = 1..n); with --on-time > 1 each pick
+        also processes the following windows."""
+        if a.on_time == 1:
+            cum = np.cumsum(obs[:, order], axis=1)             # objects x k
+            return np.cumsum(cost_w[order]), (cum >= a.min_obs).mean(axis=0)
+        chosen = np.zeros(n_win, bool)
+        cnt = np.zeros(len(ref), np.int32)
+        fr, rec, f = [], [], 0.0
+        for w in order:
+            for v in range(w, min(w + a.on_time, n_win)):
+                if not chosen[v]:
+                    chosen[v] = True
+                    cnt += obs[:, v]
+                    f += cost_w[v]
+            fr.append(f)
+            rec.append((cnt >= a.min_obs).mean())
+        return np.array(fr), np.array(rec)
 
     rng = np.random.default_rng(0)
     curves = {}
@@ -110,8 +127,9 @@ def main():
         fr_r.append(f), rec_r.append(r)
     curves["random"] = (np.mean(fr_r, 0), np.mean(rec_r, 0))
     fu, ru = [], []
-    for k in range(1, n_win + 1):                                    # k evenly spread windows
+    for k in range(1, n_win // a.on_time + 1):                       # k evenly spread picks
         sel = np.unique(np.floor((np.arange(k) + 0.5) * n_win / k).astype(int))
+        sel = np.unique(np.clip(sel[:, None] + np.arange(a.on_time)[None], 0, n_win - 1))
         fu.append(cost_w[sel].sum())
         ru.append(((obs[:, sel].sum(1)) >= a.min_obs).mean())
     curves["uniform"] = (np.array(fu), np.array(ru))
@@ -122,7 +140,7 @@ def main():
     names = {k: n for k, _, n in SCORES} | {"uniform": "Uniform (evenly spread windows)", "random": "Random",
                                             "oracle": "Oracle (knows the future)"}
     table = []
-    for k in ["uniform", "random", "motion", "img_diff", "hist_diff", "qwen", "oracle"]:
+    for k in ["uniform", "random", "motion", "img_diff", "hist_diff", "qwen", "qwen_strict", "oracle"]:
         if k not in curves:
             continue
         f, r = curves[k]
@@ -148,7 +166,7 @@ def main():
             for fi, ri in zip(f, r):
                 wr.writerow([k, round(float(fi), 1), round(float(ri), 4)])
 
-    summary = dict(reference_objects=len(ref), windows=n_win, positive_windows=int(y.sum()),
+    summary = dict(on_time=a.on_time, reference_objects=len(ref), windows=n_win, positive_windows=int(y.sum()),
                    processed_frames=int(processed.sum()), mean_processed_frames_per_window=float(cost_w.mean()),
                    table=table)
     if a.timing and a.timing.exists():
@@ -156,6 +174,9 @@ def main():
         saved_ms = cost_w.mean() * a.frontend_ms                # front-end GPU time saved by skipping one window
         summary.update(timing=tm, frontend_ms_per_frame=a.frontend_ms, saved_ms_per_skipped_window=saved_ms,
                        breakeven_skip_share=tm["single_call_ms_mean"] / saved_ms)
+    if "p_yes_strict" in rows[0]:
+        summary["qwen_strict_p_yes_mean"] = float(np.nanmean(S["qwen_strict"]))
+        summary["qwen_strict_answer_yes_share"] = float(np.mean([r["answer_strict"].strip().lower() == "yes" for r in rows]))
     if (S["qwen"] == S["qwen"]).any():
         summary["qwen_answer_yes_share"] = float(np.mean([r.get("answer", "").strip().lower().startswith("yes")
                                                           for r in rows]))
@@ -170,7 +191,7 @@ def main():
     plt.rcParams.update({"font.size": 9, "axes.spines.top": False, "axes.spines.right": False})
     fig, ax = plt.subplots(figsize=(6.4, 4.0))
     style = {"uniform": dict(lw=2), "random": dict(lw=2), "oracle": dict(lw=2, ls="--", marker="o", ms=4)}
-    for k in ["random", "uniform", "motion", "hist_diff", "img_diff", "qwen", "oracle"]:
+    for k in ["random", "uniform", "motion", "hist_diff", "img_diff", "qwen_strict", "qwen", "oracle"]:
         if k not in curves:
             continue
         f, r = curves[k]
@@ -183,7 +204,8 @@ def main():
     ax.set_xlim(0, processed.sum())
     ax.grid(axis="y", color="#eeeeee", lw=0.6)
     ax.legend(frameon=False, loc="lower right")
-    ax.set_title("CODa seq 0: window skip/process policies (offline simulator, optimistic)", fontsize=9)
+    ax.set_title("CODa seq 0: window skip/process policies (offline simulator, optimistic)"
+                 + (f", on-time {a.on_time} windows" if a.on_time > 1 else ""), fontsize=9)
     fig.tight_layout()
     for ext in ("png", "pdf"):
         fig.savefig(a.out / f"recall_vs_frames.{ext}", dpi=200)

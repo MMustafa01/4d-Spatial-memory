@@ -1,0 +1,15 @@
+{
+ "load_s": 76.62958264350891,
+ "batched_total_s": 26.51273226737976,
+ "batched_per_window_ms": 32.25393219875883,
+ "single_call_ms_mean": 47.06249237060547,
+ "single_call_ms_p50": 47.31643199920654,
+ "single_call_ms_p95": 48.03820848464966,
+ "single_call_n": 60,
+ "gpu": "NVIDIA RTX 5000 Ada Generation",
+ "model": "Qwen/Qwen3.5-4B",
+ "image_px": [
+  316,
+  480
+ ]
+}
