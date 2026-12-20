@@ -11,12 +11,16 @@ After the run it prints the agent's token totals and their cost at the given pri
 eval_navqa.py records per answer (the tool-calling iterations); the final structured-output call is not
 in them, so the OpenAI usage page is the authoritative cost.
 
+A local vLLM server works the same way: set OPENAI_BASE_URL (docs/local_llm.md) and raise --timeout, because
+DAAAM gives up after 120 s per request and then asks again.
+
 Run inside the DAAAM image (needs OPENAI_API_KEY and a GPU for the retrieval encoders), e.g.:
 
   python3 scripts/eval_navqa_model.py --daaam-dir /opt/ros2_ws/src/daaam --model gpt-5.6-luna \\
       --seeds 0 --out $EVAL_DIR/oc_navqa  0=$EVAL_DIR/clustered_dsg_with_summaries.json
 """
 import argparse
+import functools
 import importlib.util
 import json
 import sys
@@ -51,6 +55,7 @@ def main():
                         "analysis/results/<split>/segment_questions.json (analysis/qa_segment.py)")
     p.add_argument("--price-in", type=float, default=0.20, help="USD per 1M input tokens (luna, 16 Dec 2026)")
     p.add_argument("--price-out", type=float, default=1.20, help="USD per 1M output tokens (luna, 16 Dec 2026)")
+    p.add_argument("--timeout", type=float, help="seconds per LLM request instead of DAAAM's 120")
     a, dsg_args = p.parse_known_args()
 
     spec = importlib.util.spec_from_file_location("eval_navqa", a.daaam_dir / "scripts" / "eval_navqa.py")
@@ -61,6 +66,10 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
+    if a.timeout:
+        # The agent calls create_client(provider) without a timeout; this only changes the default.
+        from daaam.scene_understanding import services
+        services.create_client = functools.partial(services.create_client, timeout=a.timeout)
     if a.questions:
         # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
         ev.QUESTION_FILE = str(a.questions.resolve())

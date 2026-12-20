@@ -1,32 +1,42 @@
 #!/bin/bash
 # Docker counterpart of slurm/navqa_eval.sbatch: OC-NaVQA evaluation of one finished run (DAAAM's
 # post-processing, RUNNING.md section 6, and its eval_navqa.py, EVAL.md) with the LLM $MODEL.
-# PAID: calls the OpenAI API (about $0.05 for the seq 3 split with 3 seeds). Same knobs and
-# output layout as the sbatch (see its header): <run dir>/eval_<model>/, results in oc_navqa[_<split>]/.
+# Same knobs and output layout as the sbatch (see its header): <run dir>/eval_<model>/, results in
+# oc_navqa[_<split>]/.
 #
-#   QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
+# Local LLM (free): LLM=<profile> from scripts/llm_profiles.sh, downloaded with download_llm.sh. The job
+# starts the vLLM server, checks it, asks the questions and stops it. Results: eval_<model>_<effort>/.
+#   LLM=nvfp4-qad QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
 #       scripts/docker/navqa_eval.sh $WS/runs/<run folder>
 #
+# Without LLM=: OpenAI API, PAID (about $0.05 for the seq 3 split with 3 seeds).
 # Key: $WS/secrets/openai.env (OPENAI_API_KEY=..., mode 600). It is read inside the container, so
-# it never appears in `docker inspect`, the command line or the log.
+# it never appears in `docker inspect`, the command line or the log. Not touched when LLM= is set.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 RUN_DIR=${1:?usage: navqa_eval.sh <run dir>}
 RUN_DIR=$(readlink -f "$RUN_DIR")
 cd "$REPO_DIR"
 require_clean_repo
-MODEL=${MODEL:-gpt-5.6-luna}
+LLM=${LLM:-}
+if [ -n "$LLM" ]; then
+    . "$REPO_DIR/scripts/llm_profiles.sh"; llm_profile "$LLM"
+    MODEL=$LLM_NAME; TAG=$LLM_TAG
+    KEY_FILE=$WS/secrets/vllm.env     # written by serve_llm.sh
+else
+    MODEL=${MODEL:-gpt-5.6-luna}; TAG=$MODEL
+    KEY_FILE=$WS/secrets/openai.env
+fi
 SEEDS=${SEEDS:-0}
 N_SAMPLES=${N_SAMPLES:-20}            # summarize_regions.py default, as in RUNNING.md
 QUESTIONS=${QUESTIONS:-}              # empty: DAAAM's full OC-NaVQA question file
-KEY_FILE=$WS/secrets/openai.env
 
 OUT=$(ls -d "$RUN_DIR"/output/coda/out_* | head -1)
 # Sequence from the run folder name: DAAAM's ROS node records '0' for every run (see the sbatch).
 SEQ=${SEQ:-$(basename "$RUN_DIR" | sed -n 's/.*_seq\([0-9]\+\).*/\1/p')}
 test -n "$SEQ" || { echo "ERROR: no _seq<N> in $RUN_DIR; give SEQ=<n>"; exit 1; }
 REC_SEQ=$(sed -n "s/^\s*sequence:\s*['\"]\?\([0-9]\+\).*/\1/p" "$OUT/pipeline_config.yaml" | head -1)
-EVAL_DIR=$RUN_DIR/eval_$MODEL
+EVAL_DIR=$RUN_DIR/eval_$TAG
 QA_OUT=oc_navqa; Q_ARGS=
 if [ -n "$QUESTIONS" ]; then
     QUESTIONS=$(readlink -f "$QUESTIONS"); test -s "$QUESTIONS" || { echo "ERROR: no $QUESTIONS"; exit 1; }
@@ -44,9 +54,11 @@ if [ "$REC_SEQ" != "$SEQ" ]; then
     echo "pipeline_config.yaml: sequence $REC_SEQ -> $SEQ (copy in $EVAL_DIR)"
 fi
 
-test -s "$KEY_FILE" || { echo "ERROR: no $KEY_FILE"; exit 1; }
-[ "$(stat -c %a "$KEY_FILE")" = 600 ] || { echo "ERROR: $KEY_FILE must be mode 600 (shared PC): chmod 600 $KEY_FILE"; exit 1; }
-grep -q '^OPENAI_API_KEY=.' "$KEY_FILE" || { echo "ERROR: OPENAI_API_KEY not set in $KEY_FILE"; exit 1; }
+if [ -z "$LLM" ]; then
+    test -s "$KEY_FILE" || { echo "ERROR: no $KEY_FILE"; exit 1; }
+    [ "$(stat -c %a "$KEY_FILE")" = 600 ] || { echo "ERROR: $KEY_FILE must be mode 600 (shared PC): chmod 600 $KEY_FILE"; exit 1; }
+    grep -q '^OPENAI_API_KEY=.' "$KEY_FILE" || { echo "ERROR: OPENAI_API_KEY not set in $KEY_FILE"; exit 1; }
+fi
 gpu_guard
 
 export EVAL_DIR MODEL SEEDS SEQ N_SAMPLES REPO_DIR QA_OUT Q_ARGS KEY_FILE
@@ -57,42 +69,39 @@ echo "host     : $(hostname -s), $(date)"
 echo "image    : $IMG $(image_id)"
 echo "run      : $RUN_DIR (sequence $SEQ)"
 echo "eval dir : $EVAL_DIR"
-echo "model    : $MODEL, seeds $SEEDS"
+echo "model    : $TAG, seeds $SEEDS"
 echo "questions: ${QUESTIONS:-DAAAM full OC-NaVQA} -> $EVAL_DIR/$QA_OUT"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 git rev-parse HEAD > "$EVAL_DIR/repo_commit_$JOB_ID.txt"
 
-img_exec --gpu --name "daaam-navqa-$JOB_ID" \
-    -v "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
-    -e EVAL_DIR -e MODEL -e SEEDS -e SEQ -e N_SAMPLES -e REPO_DIR -e QA_OUT -e Q_ARGS -e KEY_FILE \
-    -- bash -c '
-set -euo pipefail
-set -a; . "$KEY_FILE"; set +a
-D=/opt/ros2_ws/src/daaam
-cd "$D"
-step() { echo; echo "=== $1  $(date +%H:%M:%S)"; }
+# navqa_phase "<phases>" [--gpu]
+navqa_phase() {
+    local phases=$1; shift
+    img_exec "$@" --name "daaam-navqa-$JOB_ID" \
+        -v "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
+        -e EVAL_DIR -e MODEL -e SEEDS -e SEQ -e N_SAMPLES -e REPO_DIR -e QA_OUT -e Q_ARGS -e KEY_FILE \
+        -e PHASES="$phases" \
+        -- bash "$REPO_DIR/scripts/navqa_eval_inner.sh"
+}
+if [ -z "$LLM" ]; then
+    navqa_phase "prepare qa" --gpu
+else
+    # Embeddings and clusters don't depend on the LLM: take them from another eval of this run if
+    # there is one, so that all LLMs answer from the same graph.
+    for f in dsg_updated.json clustered_dsg.json; do
+        [ -s "$EVAL_DIR/$f" ] && continue
+        SRC=$(ls "$RUN_DIR"/eval_*/"$f" 2>/dev/null | head -1 || true)
+        [ -n "$SRC" ] && cp "$SRC" "$EVAL_DIR/$f" && echo "$f: copied from $(basename "$(dirname "$SRC")")"
+    done
+    if [ ! -s "$EVAL_DIR/dsg_updated.json" ] || [ ! -s "$EVAL_DIR/clustered_dsg.json" ]; then
+        navqa_phase prepare --gpu
+    fi
+    trap '"$REPO_DIR/scripts/docker/serve_llm.sh" stop "$EVAL_DIR/logs/vllm_server_$JOB_ID.log"' EXIT
+    "$REPO_DIR/scripts/docker/serve_llm.sh" start "$LLM" | tee "$EVAL_DIR/llm_server_$JOB_ID.txt"
+    # No --gpu: DAAAM's text encoders run on the CPU (one short query per tool call); the model needs the GPU.
+    navqa_phase qa
+fi
 
-if [ ! -s "$EVAL_DIR/dsg_updated.json" ]; then
-    step "postprocess_scene_graph (sentence-t5-xl embeddings)"
-    python3 scripts/postprocess_scene_graph.py --data-dir "$EVAL_DIR" \
-        --sentence-model-name sentence-transformers/sentence-t5-xl 2>&1 | tee "$EVAL_DIR/logs/postprocess.log"
-fi
-if [ ! -s "$EVAL_DIR/clustered_dsg.json" ]; then
-    step "cluster_places"
-    timeout 30m ros2 launch daaam_ros cluster_places.launch.yaml data_dir:="$EVAL_DIR" interactive:=false \
-        2>&1 | tee "$EVAL_DIR/logs/cluster_places.log"
-    test -s "$EVAL_DIR/clustered_dsg.json" || { echo "ERROR: cluster_places wrote no clustered_dsg.json"; exit 1; }
-fi
-if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
-    step "summarize_regions ($MODEL)"
-    python3 scripts/summarize_regions.py --data-dir "$EVAL_DIR" --model-name "$MODEL" \
-        --n-samples "$N_SAMPLES" 2>&1 | tee "$EVAL_DIR/logs/summarize_regions.log"
-fi
-step "eval_navqa ($MODEL, seeds $SEEDS)"
-python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$SEEDS" $Q_ARGS \
-    --out "$EVAL_DIR/$QA_OUT" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json" \
-    2>&1 | tee -a "$EVAL_DIR/logs/eval_navqa.log"
-'
 echo
 echo "done $(date)"
 ls -la "$EVAL_DIR" "$EVAL_DIR/$QA_OUT" 2>/dev/null || true

@@ -9,15 +9,21 @@
 #
 # OC-NaVQA evaluation of one finished run: DAAAM's post-processing (RUNNING.md section 6) and its
 # eval_navqa.py (EVAL.md), with the LLM switched to $MODEL (DAAAM's default gpt-5-mini was shut down
-# 11 Dec 2026). Nothing in the run's own output folder is changed: everything goes to a new folder
+# 11 Dec 2026) or to a local one with LLM=<profile>. Nothing in the run's own output folder is changed: everything goes to a new folder
 #   <run dir>/eval_<model>/   symlinks to the run's dsg.json, corrections.yaml, background_objects.yaml,
 #                             pipeline_config.yaml; then dsg_updated.json, clustered_dsg.json,
 #                             region_summaries.yaml, clustered_dsg_with_summaries.json, oc_navqa/ results
 # Steps already done (output file exists) are skipped, so the same command with more seeds only runs
 # the eval for the new seeds.
 #
-# Needs the OpenAI key in $WS/secrets/openai.env (OPENAI_API_KEY=..., mode 600). It is passed to the
-# container through the environment and never printed.
+# Local LLM (free; docs/local_llm.md): LLM=<profile> from scripts/llm_profiles.sh. One-time setup per profile:
+# slurm/setup_llm.sbatch. The vLLM server runs in the background of this job, on the same GPU.
+# Results: eval_<model>_<effort>/. NOT YET TESTED ON MARVIN (written 20 Dec 2026 while it was down).
+#   LLM=fp8  sbatch slurm/navqa_eval.sbatch $WS/runs/<run>                                          # A40
+#   LLM=bf16 sbatch --partition=sgpu_short --gres=gpu:a100:1 slurm/navqa_eval.sbatch $WS/runs/<run>  # A100
+#
+# Without LLM=: OpenAI API, PAID. Needs the key in $WS/secrets/openai.env (OPENAI_API_KEY=..., mode 600).
+# It is read inside the container and never printed.
 #
 # Submit from the repo root on Marvin:
 #   mkdir -p logs
@@ -41,7 +47,19 @@ fi
 WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
 CK=$WS/checkpoints
-MODEL=${MODEL:-gpt-5.6-luna}
+export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache
+LLM=${LLM:-}
+if [ -n "$LLM" ]; then
+    VLLM_PORT=${VLLM_PORT:-$(( 20000 + SLURM_JOB_ID % 10000 ))}   # shared nodes: own port per job
+    . "$REPO_DIR/scripts/llm_profiles.sh"; llm_profile "$LLM"
+    MODEL=$LLM_NAME; TAG=$LLM_TAG
+    KEY_FILE=$WS/secrets/vllm_$SLURM_JOB_ID.env
+    VLLM_SIF=$WS/images/vllm-$VLLM_VERSION.sif
+    test -s "$VLLM_SIF" || { echo "ERROR: no $VLLM_SIF (sbatch slurm/setup_llm.sbatch $LLM)"; exit 1; }
+else
+    MODEL=${MODEL:-gpt-5.6-luna}; TAG=$MODEL
+    KEY_FILE=$WS/secrets/openai.env
+fi
 SEEDS=${SEEDS:-0}
 N_SAMPLES=${N_SAMPLES:-20}            # summarize_regions.py default, as in RUNNING.md
 QUESTIONS=${QUESTIONS:-}              # empty: DAAAM's full OC-NaVQA question file
@@ -52,7 +70,7 @@ OUT=$(ls -d "$RUN_DIR"/output/coda/out_* | head -1)
 SEQ=${SEQ:-$(basename "$RUN_DIR" | sed -n 's/.*_seq\([0-9]\+\).*/\1/p')}
 test -n "$SEQ" || { echo "ERROR: no _seq<N> in $RUN_DIR; give SEQ=<n>"; exit 1; }
 REC_SEQ=$(sed -n "s/^\s*sequence:\s*['\"]\?\([0-9]\+\).*/\1/p" "$OUT/pipeline_config.yaml" | head -1)
-EVAL_DIR=$RUN_DIR/eval_$MODEL
+EVAL_DIR=$RUN_DIR/eval_$TAG
 QA_OUT=oc_navqa; Q_ARGS=
 if [ -n "$QUESTIONS" ]; then
     QUESTIONS=$(readlink -f "$QUESTIONS"); test -s "$QUESTIONS" || { echo "ERROR: no $QUESTIONS"; exit 1; }
@@ -72,13 +90,11 @@ if [ "$REC_SEQ" != "$SEQ" ]; then
     echo "pipeline_config.yaml: sequence $REC_SEQ -> $SEQ (copy in $EVAL_DIR)"
 fi
 
-test -s "$WS/secrets/openai.env" || { echo "ERROR: no $WS/secrets/openai.env"; exit 1; }
-set -a; . "$WS/secrets/openai.env"; set +a
-test -n "${OPENAI_API_KEY:-}" || { echo "ERROR: OPENAI_API_KEY not set in openai.env"; exit 1; }
-export APPTAINERENV_OPENAI_API_KEY=$OPENAI_API_KEY
+if [ -z "$LLM" ]; then
+    grep -qs '^OPENAI_API_KEY=.' "$KEY_FILE" || { echo "ERROR: no OPENAI_API_KEY in $KEY_FILE"; exit 1; }
+fi
 
-export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache
-export EVAL_DIR MODEL SEEDS SEQ N_SAMPLES REPO_DIR QA_OUT Q_ARGS
+export EVAL_DIR MODEL SEEDS SEQ N_SAMPLES REPO_DIR QA_OUT Q_ARGS KEY_FILE
 export ROS_LOG_DIR=$EVAL_DIR/logs/ros
 export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))   # shared GPU nodes: own DDS domain per job
 
@@ -86,41 +102,48 @@ echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG"
 echo "run      : $RUN_DIR (sequence $SEQ)"
 echo "eval dir : $EVAL_DIR"
-echo "model    : $MODEL, seeds $SEEDS"
+echo "model    : $TAG, seeds $SEEDS"
 echo "questions: ${QUESTIONS:-DAAAM full OC-NaVQA} -> $EVAL_DIR/$QA_OUT"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 git rev-parse HEAD > "$EVAL_DIR/repo_commit_$SLURM_JOB_ID.txt"
 
-apptainer exec --nv \
-    --bind "$WS" \
-    --bind "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
-    "$IMG" bash -c '
-set -euo pipefail
-D=/opt/ros2_ws/src/daaam
-cd "$D"
-step() { echo; echo "=== $1  $(date +%H:%M:%S)"; }
+# navqa_phase "<phases>" [apptainer options]
+navqa_phase() {
+    local phases=$1; shift
+    PHASES=$phases apptainer exec "$@" \
+        --bind "$WS" \
+        --bind "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
+        "$IMG" bash "$REPO_DIR/scripts/navqa_eval_inner.sh"
+}
+if [ -z "$LLM" ]; then
+    navqa_phase "prepare qa" --nv
+else
+    # Embeddings and clusters don't depend on the LLM: take them from another eval of this run if
+    # there is one, so that all LLMs answer from the same graph.
+    for f in dsg_updated.json clustered_dsg.json; do
+        [ -s "$EVAL_DIR/$f" ] && continue
+        SRC=$(ls "$RUN_DIR"/eval_*/"$f" 2>/dev/null | head -1 || true)
+        [ -n "$SRC" ] && cp "$SRC" "$EVAL_DIR/$f" && echo "$f: copied from $(basename "$(dirname "$SRC")")"
+    done
+    if [ ! -s "$EVAL_DIR/dsg_updated.json" ] || [ ! -s "$EVAL_DIR/clustered_dsg.json" ]; then
+        navqa_phase prepare --nv
+    fi
 
-if [ ! -s "$EVAL_DIR/dsg_updated.json" ]; then
-    step "postprocess_scene_graph (sentence-t5-xl embeddings)"
-    python3 scripts/postprocess_scene_graph.py --data-dir "$EVAL_DIR" \
-        --sentence-model-name sentence-transformers/sentence-t5-xl 2>&1 | tee "$EVAL_DIR/logs/postprocess.log"
+    # --- vLLM server in the background of this job ---
+    SERVER_LOG=$EVAL_DIR/logs/vllm_server_$SLURM_JOB_ID.log
+    llm_write_env "$KEY_FILE"
+    llm_record | tee "$EVAL_DIR/llm_server_$SLURM_JOB_ID.txt"
+    # PYTHONNOUSERSITE: Apptainer mounts $HOME, and packages in ~/.local would shadow the image's.
+    VLLM_API_KEY=$(sed -n 's/^OPENAI_API_KEY=//p' "$KEY_FILE") HF_HUB_OFFLINE=1 \
+    VLLM_NO_USAGE_STATS=1 PYTHONNOUSERSITE=1 \
+        apptainer exec --nv --bind "$WS" "$VLLM_SIF" vllm serve "${VLLM_ARGS[@]}" > "$SERVER_LOG" 2>&1 &
+    SERVER_PID=$!
+    trap 'kill $SERVER_PID 2>/dev/null || true; wait $SERVER_PID 2>/dev/null || true; rm -f "$KEY_FILE"' EXIT
+    llm_wait_ready "kill -0 $SERVER_PID 2>/dev/null" || { tail -60 "$SERVER_LOG"; exit 1; }
+    # No --nv: DAAAM's text encoders run on the CPU, as on gib087; the model has the GPU to itself.
+    navqa_phase qa
 fi
-if [ ! -s "$EVAL_DIR/clustered_dsg.json" ]; then
-    step "cluster_places"
-    timeout 30m ros2 launch daaam_ros cluster_places.launch.yaml data_dir:="$EVAL_DIR" interactive:=false \
-        2>&1 | tee "$EVAL_DIR/logs/cluster_places.log"
-    test -s "$EVAL_DIR/clustered_dsg.json" || { echo "ERROR: cluster_places wrote no clustered_dsg.json"; exit 1; }
-fi
-if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
-    step "summarize_regions ($MODEL)"
-    python3 scripts/summarize_regions.py --data-dir "$EVAL_DIR" --model-name "$MODEL" \
-        --n-samples "$N_SAMPLES" 2>&1 | tee "$EVAL_DIR/logs/summarize_regions.log"
-fi
-step "eval_navqa ($MODEL, seeds $SEEDS)"
-python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$SEEDS" $Q_ARGS \
-    --out "$EVAL_DIR/$QA_OUT" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json" \
-    2>&1 | tee -a "$EVAL_DIR/logs/eval_navqa.log"
-'
+
 echo
 echo "done $(date)"
 ls -la "$EVAL_DIR" "$EVAL_DIR/$QA_OUT" 2>/dev/null || true
