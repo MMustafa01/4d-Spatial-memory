@@ -12,7 +12,7 @@ OC-NaVQA: an LLM answers questions about the scene graph of a finished run. Pick
 
 | LLM | Machine | Command | Status |
 |---|---|---|---|
-| Qwen3.8-27B NVFP4-QAD (4-bit) | gib087 | `LLM=nvfp4-qad scripts/docker/bg.sh scripts/docker/navqa_eval.sh <run>` | in testing |
+| Qwen3.8-27B NVFP4-QAD (4-bit) | gib087 | `LLM=nvfp4-qad scripts/docker/bg.sh scripts/docker/navqa_eval.sh <run>` | tested 20 Dec 2026 (seq 3 split, 3 seeds, about 1 h) |
 | Qwen3.8-27B FP8 | Marvin, A40 | `LLM=fp8 sbatch slurm/navqa_eval.sbatch <run>` | not tested |
 | Qwen3.8-27B BF16 (original) | Marvin, A100 | `LLM=bf16 sbatch --partition=sgpu_short --gres=gpu:a100:1 slurm/navqa_eval.sbatch <run>` | not tested |
 | `gpt-5.6-luna` (**paid**, OpenAI) | gib087 | `scripts/docker/bg.sh scripts/docker/navqa_eval.sh <run>` | used for the Dec 2026 results |

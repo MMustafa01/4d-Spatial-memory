@@ -33,7 +33,7 @@ Defined in [scripts/llm_profiles.sh](../scripts/llm_profiles.sh), used by both r
 
 | Profile | Model | Download | Machine | Status |
 |---|---|---|---|---|
-| `nvfp4-qad` | `nvidia/Qwen3.8-27B-NVFP4-QAD` (4-bit) | 20.0 GB | gib087, RTX 5000 Ada 32 GB | in testing |
+| `nvfp4-qad` | `nvidia/Qwen3.8-27B-NVFP4-QAD` (4-bit) | 20.0 GB | gib087, RTX 5000 Ada 32 GB | tested 20 Dec 2026 |
 | `fp8` | `Qwen/Qwen3.8-27B-FP8` (8-bit) | 30.9 GB | Marvin, A40 48 GB | not tested |
 | `bf16` | `Qwen/Qwen3.8-27B` (original) | 55.6 GB | Marvin, A100 80 GB | not tested |
 
@@ -143,6 +143,16 @@ Server and evaluation share one job because they need the same GPU and talk over
 - `llm_server_<job>.txt`: model revision, image, flags, GPU
 - `logs/`: server log, smoke test, questions, and `llm_trace_*.jsonl` with every request and reply. Look there first when an answer is strange: DAAAM's own result files keep only token counts
 
+First result (20 Dec 2026, seq 3 split, 11 questions, 3 seeds, same scene graph). It shows that the setup works; it doesn't rank the LLMs:
+
+| | `gpt-5.6-luna` | Qwen3.8-27B NVFP4-QAD |
+|---|---|---|
+| Yes/no correct | 9/9 | 9/9 |
+| Position error | 13.9 m | 6.5 m |
+| Time error | 0.16 min | 0.16 min |
+| Failed answers | 0/33 | 0/33 |
+| Time per question, mean (longest) | 11 s (23 s) | 106 s (632 s) |
+
 ## Adding another LLM
 Add an entry to the `case` in `scripts/llm_profiles.sh`: repo, revision, GPU flags. For a model that isn't from the Qwen3.5-3.8 family, the two parsers, the served name and the thinking setting must change too. Then run the smoke test before an evaluation.
 
@@ -155,5 +165,6 @@ Add an entry to the `case` in `scripts/llm_profiles.sh`: repo, revision, GPU fla
 | Smoke test: "no tool call" | wrong `--tool-call-parser` for the model |
 | Wrong positions although the search found the right object; "no observations" in the reasoning | the final call lost the answer: check the last `create` reply against the `parse` reply in the trace, and that `--final-turn` is set |
 | A question takes many minutes | runaway thinking; `THINK_BUDGET` stops it after 8192 tokens (about 5 min on gib087) |
+| One request takes about 10 minutes and ends as `incomplete` in the trace | Qwen got stuck on a malformed tool call until the 16384-token cap (1 of 162 requests on 20 Dec). The evaluation continues by itself |
 | Answers with errors, "maximum context length" | conversation longer than 131072 tokens: raise `--max-model-len` |
 | "FP4 ... Weight-only ... Marlin" warning | expected on gib087: GPUs before Blackwell can't compute in 4-bit, so vLLM keeps the weights in 4-bit and computes in 16-bit |
