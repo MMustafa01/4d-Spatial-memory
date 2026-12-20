@@ -44,6 +44,19 @@ def token_totals(out_dir: Path):
     return per_file
 
 
+def client_factory(create_client, timeout, thinking_budget):
+    """DAAAM's create_client with another timeout and, for vLLM, a thinking budget on every request."""
+    def create(provider):
+        client = create_client(provider, **({"timeout": timeout} if timeout else {}))
+        if thinking_budget:
+            # Not part of OpenAI's API, so it travels in extra_body.
+            body = {"thinking_token_budget": thinking_budget}
+            client.responses.create = functools.partial(client.responses.create, extra_body=body)
+            client.responses.parse = functools.partial(client.responses.parse, extra_body=body)
+        return client
+    return create
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--daaam-dir", required=True, type=Path, help="DAAAM repo root (has scripts/eval_navqa.py)")
@@ -56,6 +69,8 @@ def main():
     p.add_argument("--price-in", type=float, default=0.20, help="USD per 1M input tokens (luna, 16 Dec 2026)")
     p.add_argument("--price-out", type=float, default=1.20, help="USD per 1M output tokens (luna, 16 Dec 2026)")
     p.add_argument("--timeout", type=float, help="seconds per LLM request instead of DAAAM's 120")
+    p.add_argument("--thinking-budget", type=int, default=0,
+                   help="vLLM only: most thinking tokens per request, then the model must answer (0: no limit)")
     a, dsg_args = p.parse_known_args()
 
     spec = importlib.util.spec_from_file_location("eval_navqa", a.daaam_dir / "scripts" / "eval_navqa.py")
@@ -66,10 +81,9 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
-    if a.timeout:
-        # The agent calls create_client(provider) without a timeout; this only changes the default.
+    if a.timeout or a.thinking_budget:
         from daaam.scene_understanding import services
-        services.create_client = functools.partial(services.create_client, timeout=a.timeout)
+        services.create_client = client_factory(services.create_client, a.timeout, a.thinking_budget)
     if a.questions:
         # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
         ev.QUESTION_FILE = str(a.questions.resolve())

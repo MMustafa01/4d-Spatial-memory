@@ -8,6 +8,8 @@
 #
 # Knobs (environment):
 #   EFFORT=medium   thinking depth: off | low | medium | xhigh. Part of the results folder name.
+#   THINK_BUDGET=8192  most thinking tokens per request; then the model must answer. Normal answers stay
+#                   below 5000 tokens, but one in ~35 never stopped (20 Dec 2026, over 20000 tokens).
 #   VLLM_PORT       port on 127.0.0.1 (default 8077; the Slurm job derives its own)
 #   VLLM_EXTRA      extra `vllm serve` flags, e.g. VLLM_EXTRA="--max-model-len 32768"
 
@@ -43,6 +45,10 @@ llm_profile() {
         *) echo "ERROR: EFFORT=$EFFORT (off, low, medium or xhigh)" >&2; return 1 ;;
     esac
     LLM_TAG=${LLM_NAME}_$EFFORT
+    THINK_BUDGET=${THINK_BUDGET:-8192}
+    [ "$EFFORT" = off ] && THINK_BUDGET=0      # 0: not sent
+    # Text that ends the thinking when the budget is used up, as in Qwen's own budget examples.
+    local stop='\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n</think>\n\n'
     VLLM_PORT=${VLLM_PORT:-8077}
     VLLM_ARGS=(
         "$LLM_REPO" --revision "$LLM_REV" --served-model-name "$LLM_NAME"
@@ -50,6 +56,8 @@ llm_profile() {
         --reasoning-parser qwen3                        # separate the thinking from the answer
         --enable-auto-tool-choice --tool-call-parser qwen3_coder  # turn Qwen's tool-call text into API tool calls
         --default-chat-template-kwargs "$thinking"
+        --reasoning-config "{\"reasoning_start_str\": \"<think>\", \"reasoning_end_str\": \"$stop\"}"
+        --override-generation-config '{"max_new_tokens": 16384}'  # backstop for requests without a budget
         --language-model-only                           # no vision encoder: the eval's tools return text
         --max-model-len 65536                           # prompt + thinking + answer; longest luna prompt was 51k
         --max-num-seqs 4                                # DAAAM asks one question at a time
@@ -82,7 +90,7 @@ llm_wait_ready() {
 
 llm_record() {  # provenance of the server behind a result
     echo "profile:  $LLM_REPO @ $LLM_REV"
-    echo "served:   $LLM_NAME, effort $EFFORT"
+    echo "served:   $LLM_NAME, effort $EFFORT, thinking budget $THINK_BUDGET tokens"
     echo "vllm:     $VLLM_VERSION, $VLLM_IMAGE"
     echo "args:     ${VLLM_ARGS[*]}"
     echo "gpu:      $(nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader)"

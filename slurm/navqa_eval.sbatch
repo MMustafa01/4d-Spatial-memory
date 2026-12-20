@@ -110,7 +110,7 @@ git rev-parse HEAD > "$EVAL_DIR/repo_commit_$SLURM_JOB_ID.txt"
 # navqa_phase "<phases>" [apptainer options]
 navqa_phase() {
     local phases=$1; shift
-    PHASES=$phases apptainer exec "$@" \
+    PHASES=$phases THINK_BUDGET=${THINK_BUDGET:-0} apptainer exec "$@" \
         --bind "$WS" \
         --bind "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
         "$IMG" bash "$REPO_DIR/scripts/navqa_eval_inner.sh"

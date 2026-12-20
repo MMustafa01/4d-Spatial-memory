@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that an LLM server handles the three kinds of request DAAAM's evaluation sends.
+"""Check that a vLLM server handles the three kinds of request DAAAM's evaluation sends.
 
 Runs inside the DAAAM image, so it uses the same openai client as the evaluation, and follows the calls in
 daaam/scene_understanding/services.py. Address and key come from OPENAI_BASE_URL and OPENAI_API_KEY.
@@ -7,8 +7,9 @@ daaam/scene_understanding/services.py. Address and key come from OPENAI_BASE_URL
   1. plain answer       responses.create
   2. tool round trip    responses.create with a strict tool, run it, send the result back
   3. structured answer  responses.parse into a pydantic model (the final step of every question)
+  4. thinking budget    a hard question with a tiny budget: the model must stop thinking and still answer
 
-Exit code 0 only if all three pass. Prints tokens/s, for estimating how long an evaluation takes.
+Exit code 0 only if all pass. Prints tokens/s, for estimating how long an evaluation takes.
 """
 import argparse
 import json
@@ -89,7 +90,15 @@ def main():
     assert r.output_parsed is not None and len(r.output_parsed.answer) == 3, "no valid structured answer"
     assert abs(r.output_parsed.answer[0] - 12.5) < 0.1, "position not taken from the tool result"
 
-    print(f"OK: all three passed, {tokens / seconds:.1f} output tokens/s (including prompt processing)")
+    print("4. thinking budget of 100 tokens")
+    r = timed(client.responses.create, input="How many prime numbers are there between 1000 and 1100? Check every one.",
+              extra_body={"thinking_token_budget": 100})
+    thinking = r.usage.output_tokens_details.reasoning_tokens
+    print(f"   -> {r.output_text.strip()[:150]!r}")
+    assert thinking <= 200, f"budget ignored: {thinking} thinking tokens"
+    assert r.output_text.strip(), "no answer after the budget ran out"
+
+    print(f"OK: all passed, {tokens / seconds:.1f} output tokens/s (including prompt processing)")
 
 
 if __name__ == "__main__":

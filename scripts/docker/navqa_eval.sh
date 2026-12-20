@@ -80,7 +80,7 @@ navqa_phase() {
     img_exec "$@" --name "daaam-navqa-$JOB_ID" \
         -v "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
         -e EVAL_DIR -e MODEL -e SEEDS -e SEQ -e N_SAMPLES -e REPO_DIR -e QA_OUT -e Q_ARGS -e KEY_FILE \
-        -e PHASES="$phases" \
+        -e PHASES="$phases" -e THINK_BUDGET="${THINK_BUDGET:-0}" \
         -- bash "$REPO_DIR/scripts/navqa_eval_inner.sh"
 }
 if [ -z "$LLM" ]; then
