@@ -12,7 +12,7 @@ eval_navqa.py records per answer (the tool-calling iterations); the final struct
 in them, so the OpenAI usage page is the authoritative cost.
 
 A local vLLM server works the same way: set OPENAI_BASE_URL (docs/local_llm.md) and raise --timeout, because
-DAAAM gives up after 120 s per request and then asks again.
+DAAAM gives up after 120 s per request and then asks again. Qwen also needs --final-turn.
 
 Run inside the DAAAM image (needs OPENAI_API_KEY and a GPU for the retrieval encoders), e.g.:
 
@@ -24,7 +24,16 @@ import functools
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
+
+
+# DAAAM's last call per question sends [question, the model's own answer] and asks for that answer as JSON,
+# without a user message after the answer. Qwen3.8 then often starts over and invents one (kept the position
+# it had found in 7 of 24 test calls; with this message in 24 of 24; docs/local_llm.md). The message adds no
+# information. DAAAM itself sends a similar one when a question runs out of iterations.
+FINAL_TURN = {"role": "user", "content": "Give your final answer to the question in the required format, "
+                                         "based on what you found."}
 
 
 def token_totals(out_dir: Path):
@@ -44,15 +53,55 @@ def token_totals(out_dir: Path):
     return per_file
 
 
-def client_factory(create_client, timeout, thinking_budget):
-    """DAAAM's create_client with another timeout and, for vLLM, a thinking budget on every request."""
+def traced(call, name, path):
+    """Append every request and reply to a JSONL file: DAAAM's result files keep only token counts."""
+    def plain(x):
+        if hasattr(x, "model_dump"):
+            return x.model_dump(mode="json", warnings=False, exclude_none=True)
+        return [plain(i) for i in x] if isinstance(x, (list, tuple)) else x
+
+    def wrapper(**kwargs):
+        start, sent = time.time(), plain(kwargs.get("input"))
+        reply = error = None
+        try:
+            reply = call(**kwargs)
+            return reply
+        except Exception as exc:
+            error = str(exc)
+            raise
+        finally:
+            with open(path, "a") as f:
+                f.write(json.dumps({"call": name, "seconds": round(time.time() - start, 1),
+                                    "instructions": kwargs.get("instructions"), "input": sent,
+                                    "status": getattr(reply, "status", None), "error": error,
+                                    "output": plain(reply.output) if reply else None}, default=str) + "\n")
+    return wrapper
+
+
+def with_final_turn(parse):
+    """Add FINAL_TURN unless the conversation already ends with a user message."""
+    def wrapper(**kwargs):
+        last = kwargs["input"][-1]
+        if not (isinstance(last, dict) and last.get("role") == "user"):
+            kwargs["input"] = [*kwargs["input"], FINAL_TURN]
+        return parse(**kwargs)
+    return wrapper
+
+
+def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, final_turn=False):
+    """DAAAM's create_client with another timeout, a trace file and, for vLLM, a thinking budget and FINAL_TURN."""
     def create(provider):
         client = create_client(provider, **({"timeout": timeout} if timeout else {}))
+        if trace:       # innermost, so it records what is really sent
+            client.responses.create = traced(client.responses.create, "create", trace)
+            client.responses.parse = traced(client.responses.parse, "parse", trace)
         if thinking_budget:
             # Not part of OpenAI's API, so it travels in extra_body.
             body = {"thinking_token_budget": thinking_budget}
             client.responses.create = functools.partial(client.responses.create, extra_body=body)
             client.responses.parse = functools.partial(client.responses.parse, extra_body=body)
+        if final_turn:
+            client.responses.parse = with_final_turn(client.responses.parse)
         return client
     return create
 
@@ -71,6 +120,9 @@ def main():
     p.add_argument("--timeout", type=float, help="seconds per LLM request instead of DAAAM's 120")
     p.add_argument("--thinking-budget", type=int, default=0,
                    help="vLLM only: most thinking tokens per request, then the model must answer (0: no limit)")
+    p.add_argument("--final-turn", action="store_true",
+                   help="end DAAAM's final structured-answer call with a user message (needed for Qwen3.8)")
+    p.add_argument("--trace", type=Path, help="append every LLM request and reply to this JSONL file")
     a, dsg_args = p.parse_known_args()
 
     spec = importlib.util.spec_from_file_location("eval_navqa", a.daaam_dir / "scripts" / "eval_navqa.py")
@@ -81,9 +133,10 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
-    if a.timeout or a.thinking_budget:
+    if a.timeout or a.thinking_budget or a.trace or a.final_turn:
         from daaam.scene_understanding import services
-        services.create_client = client_factory(services.create_client, a.timeout, a.thinking_budget)
+        services.create_client = client_factory(services.create_client, a.timeout, a.thinking_budget, a.trace,
+                                                a.final_turn)
     if a.questions:
         # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
         ev.QUESTION_FILE = str(a.questions.resolve())

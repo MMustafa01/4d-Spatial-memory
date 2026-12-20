@@ -131,7 +131,12 @@ python3 scripts/run_summary.py $WS/runs/<run folder> [<another run> ...]
 ```
 The run job prints the same summary at its end.
 
-OC-NaVQA question answering (**paid**: OpenAI API, about $0.05 for the seq 3 split with 3 seeds):
+OC-NaVQA question answering with a local LLM (free; setup and explanations in [local_llm.md](local_llm.md)):
+```bash
+LLM=nvfp4-qad QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
+    scripts/docker/bg.sh scripts/docker/navqa_eval.sh $WS/runs/<run folder>
+```
+The same with `gpt-5.6-luna` (**paid**: OpenAI API, about $0.05 for the seq 3 split with 3 seeds):
 ```bash
 QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
     scripts/docker/bg.sh scripts/docker/navqa_eval.sh $WS/runs/<run folder>

@@ -36,7 +36,8 @@ if [[ " $PHASES " == *" qa "* ]]; then
         step "smoke test ($MODEL at $OPENAI_BASE_URL)"
         python3 "$REPO_DIR/scripts/smoke_llm.py" --model "$MODEL" 2>&1 | tee "$EVAL_DIR/logs/smoke_llm.log"
         # Local: no cost; a thinking model on one GPU can need more than DAAAM's 120 s per request.
-        LLM_ARGS="--timeout 900 --thinking-budget ${THINK_BUDGET:-0} --price-in 0 --price-out 0"
+        LLM_ARGS="--timeout 900 --thinking-budget ${THINK_BUDGET:-0} --final-turn --price-in 0 --price-out 0"
+        LLM_ARGS+=" --trace $EVAL_DIR/logs/llm_trace_$(date +%Y%m%d_%H%M%S).jsonl"
     fi
     if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
         step "summarize_regions ($MODEL)"

@@ -109,12 +109,17 @@ It prints:
 - objects + background objects in `dsg.json`;
 - the machine the run used.
 
-OC-NaVQA question answering (**paid**: it calls the OpenAI API, about $0.05 for the seq 3 split with 3 seeds):
+OC-NaVQA question answering with a local LLM (free, not tested on Marvin yet; setup and explanations in [local_llm.md](local_llm.md)):
+```bash
+LLM=fp8 QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
+    sbatch slurm/navqa_eval.sbatch $WS/runs/<run folder>
+```
+The same with `gpt-5.6-luna` (**paid**: it calls the OpenAI API, about $0.05 for the seq 3 split with 3 seeds):
 ```bash
 QUESTIONS=analysis/results/seq3_segment/segment_questions.json SEEDS=0,1,2 \
     sbatch slurm/navqa_eval.sbatch $WS/runs/<run folder>
 ```
 - The key is read from `$WS/secrets/openai.env` (`OPENAI_API_KEY=...`, mode 600). It is never printed.
-- Results go to `<run>/eval_<model>/oc_navqa_<split>/`.
-- The default model is `gpt-5.6-luna`, because DAAAM's `gpt-5-mini` was shut down on 11 Dec 2026.
+- Results go to `<run>/eval_<model>/oc_navqa_<split>/` (local LLM: `eval_<model>_<effort>/`).
+- Without `LLM=`, the model is `gpt-5.6-luna`, because DAAAM's `gpt-5-mini` was shut down on 11 Dec 2026.
 - The split question files are `analysis/results/{seq3_segment,seq6_segment,seq4_full}/segment_questions.json`. Leave `QUESTIONS` empty to use DAAAM's full question set.

@@ -59,7 +59,7 @@ llm_profile() {
         --reasoning-config "{\"reasoning_start_str\": \"<think>\", \"reasoning_end_str\": \"$stop\"}"
         --override-generation-config '{"max_new_tokens": 16384}'  # backstop for requests without a budget
         --language-model-only                           # no vision encoder: the eval's tools return text
-        --max-model-len 65536                           # prompt + thinking + answer; longest luna prompt was 51k
+        --max-model-len 131072                          # prompt + thinking + answer; 65536 was too short for one question
         --max-num-seqs 4                                # DAAAM asks one question at a time
         "${gpu_args[@]}"
     )
