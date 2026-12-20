@@ -11,7 +11,7 @@ Why local: the weights are fixed. OpenAI shut down DAAAM's default model (`gpt-5
 ```
 - **vLLM** loads the model onto the GPU and answers requests in the format of OpenAI's API.
 - **DAAAM** uses the `openai` Python client. It sends requests to `OPENAI_BASE_URL` with `OPENAI_API_KEY`, so two environment variables switch it from OpenAI to our server. DAAAM itself is not changed.
-- **Our wrapper** ([scripts/eval_navqa_model.py](../scripts/eval_navqa_model.py)) sits around that client and adjusts four things for a local model: the timeout, the thinking budget, the extra user message described next, and a trace of every request and reply.
+- **Our wrapper** ([scripts/eval_navqa_model.py](../scripts/eval_navqa_model.py)) sits around that client and adjusts five things for a local model: the timeout, the thinking budget, the sampling seed, the extra user message described next, and a trace of every request and reply.
 - **Two images, not one.** DAAAM pins torch 2.8 (CUDA 12.8) and transformers 4.55. vLLM 0.35 comes with torch 2.14 (CUDA 13.2) and transformers 5.25. So `container/daaam.def` and the Dockerfile stay as they are.
 
 ### One message more than DAAAM sends
@@ -133,7 +133,7 @@ Server and evaluation share one job because they need the same GPU and talk over
 | `LLM` | empty | profile; empty means OpenAI (paid) |
 | `EFFORT` | `medium` | thinking depth: `off`, `low`, `medium`, `xhigh`. Part of the results folder name |
 | `THINK_BUDGET` | `8192` | most thinking tokens per request, then the model must answer. Without a limit, one question in the first run thought for over 12 minutes (more than 20,000 tokens) and had not finished; normal answers stay below 5,000 |
-| `SEEDS` | `0` | repeats. DAAAM uses the number only as a file label and doesn't send it to the LLM, so each seed is a new random sample |
+| `SEEDS` | `0` | repeats. DAAAM uses the number only as a file label. For a local model our wrapper sends it along (`--send-seed`), because vLLM's random generator starts from 0 at every server start: without it, the first seed of every job gave the same answers. OpenAI's API gets no seed |
 | `QUESTIONS` | all | question file of a split |
 | `VLLM_PORT`, `VLLM_EXTRA` | | other port; extra `vllm serve` flags |
 

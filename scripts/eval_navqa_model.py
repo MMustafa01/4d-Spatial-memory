@@ -13,6 +13,7 @@ in them, so the OpenAI usage page is the authoritative cost.
 
 A local vLLM server works the same way: set OPENAI_BASE_URL (docs/local_llm.md) and raise --timeout, because
 DAAAM gives up after 120 s per request and then asks again. Qwen also needs --final-turn.
+DAAAM never sends its seeds to the LLM; --send-seed does, so that seeds differ and can be repeated exactly.
 
 Run inside the DAAAM image (needs OPENAI_API_KEY and a GPU for the retrieval encoders), e.g.:
 
@@ -20,7 +21,7 @@ Run inside the DAAAM image (needs OPENAI_API_KEY and a GPU for the retrieval enc
       --seeds 0 --out $EVAL_DIR/oc_navqa  0=$EVAL_DIR/clustered_dsg_with_summaries.json
 """
 import argparse
-import functools
+import itertools
 import importlib.util
 import json
 import sys
@@ -73,6 +74,7 @@ def traced(call, name, path):
             with open(path, "a") as f:
                 f.write(json.dumps({"call": name, "seconds": round(time.time() - start, 1),
                                     "instructions": kwargs.get("instructions"), "input": sent,
+                                    "extra_body": kwargs.get("extra_body"),
                                     "status": getattr(reply, "status", None), "error": error,
                                     "output": plain(reply.output) if reply else None}, default=str) + "\n")
     return wrapper
@@ -88,18 +90,47 @@ def with_final_turn(parse):
     return wrapper
 
 
-def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, final_turn=False):
-    """DAAAM's create_client with another timeout, a trace file and, for vLLM, a thinking budget and FINAL_TURN."""
+class RequestSeeds:
+    """A different, repeatable sampling seed for every request of an evaluation seed.
+
+    vLLM starts its random generator at 0 each time the server starts. Without this, the first seed of every job
+    gives the same answers (20 Dec 2026: seed 1 of one job was a copy of seed 0 of the job before).
+    """
+    def __init__(self):
+        self.start(0)
+
+    def start(self, seed):
+        self.numbers = itertools.count(seed * 1_000_000)
+
+    def hook(self, evaluate_sequence):  # DAAAM calls evaluate_sequence(..., seed, output_path) once per seed
+        def wrapper(seq_id, dsg_path, sg, agent, samples, seed, output_path):
+            self.start(seed)
+            return evaluate_sequence(seq_id, dsg_path, sg, agent, samples, seed, output_path)
+        return wrapper
+
+
+def with_vllm_fields(call, thinking_budget, seeds):
+    """Add request fields that are not part of OpenAI's API; they travel in extra_body."""
+    def wrapper(**kwargs):
+        body = {}
+        if thinking_budget:
+            body["thinking_token_budget"] = thinking_budget
+        if seeds:
+            body["seed"] = next(seeds.numbers)
+        return call(**kwargs, extra_body=body)
+    return wrapper
+
+
+def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, final_turn=False, seeds=None):
+    """DAAAM's create_client with another timeout, a trace file and, for vLLM, a thinking budget, seeds and FINAL_TURN."""
     def create(provider):
         client = create_client(provider, **({"timeout": timeout} if timeout else {}))
         if trace:       # innermost, so it records what is really sent
             client.responses.create = traced(client.responses.create, "create", trace)
             client.responses.parse = traced(client.responses.parse, "parse", trace)
-        if thinking_budget:
-            # Not part of OpenAI's API, so it travels in extra_body.
-            body = {"thinking_token_budget": thinking_budget}
-            client.responses.create = functools.partial(client.responses.create, extra_body=body)
-            client.responses.parse = functools.partial(client.responses.parse, extra_body=body)
+        if thinking_budget or seeds:
+            client.responses.create = with_vllm_fields(client.responses.create, thinking_budget, seeds)
+            client.responses.parse = with_vllm_fields(client.responses.parse, thinking_budget, seeds)
         if final_turn:
             client.responses.parse = with_final_turn(client.responses.parse)
         return client
@@ -122,6 +153,8 @@ def main():
                    help="vLLM only: most thinking tokens per request, then the model must answer (0: no limit)")
     p.add_argument("--final-turn", action="store_true",
                    help="end DAAAM's final structured-answer call with a user message (needed for Qwen3.8)")
+    p.add_argument("--send-seed", action="store_true",
+                   help="vLLM only: derive each request's sampling seed from the evaluation seed")
     p.add_argument("--trace", type=Path, help="append every LLM request and reply to this JSONL file")
     a, dsg_args = p.parse_known_args()
 
@@ -133,10 +166,13 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
-    if a.timeout or a.thinking_budget or a.trace or a.final_turn:
+    if a.timeout or a.thinking_budget or a.trace or a.final_turn or a.send_seed:
         from daaam.scene_understanding import services
+        seeds = RequestSeeds() if a.send_seed else None
+        if seeds:
+            ev.evaluate_sequence = seeds.hook(ev.evaluate_sequence)
         services.create_client = client_factory(services.create_client, a.timeout, a.thinking_budget, a.trace,
-                                                a.final_turn)
+                                                a.final_turn, seeds)
     if a.questions:
         # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
         ev.QUESTION_FILE = str(a.questions.resolve())
