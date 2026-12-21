@@ -26,3 +26,6 @@ RUN micromamba install -y -n base -c conda-forge "nodejs=22.*" && micromamba cle
 RUN micromamba run -n base pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0 \
     && micromamba run -n base pip install --no-cache-dir \
     transformers==5.27.1 accelerate==1.16.0 safetensors huggingface_hub==2.8.0
+# SAM 3's image processor in transformers needs torchvision (the build that matches torch 2.11).
+RUN micromamba run -n base pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
+    torchvision==0.26.0 torch==2.11.0
