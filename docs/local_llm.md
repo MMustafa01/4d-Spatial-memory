@@ -124,7 +124,7 @@ Server and evaluation share one job because they need the same GPU and talk over
 | `--max-num-seqs 4` | DAAAM asks one question at a time, so there is no need to reserve memory for more |
 | `--language-model-only` | skips the image encoder; the evaluation's four tools return text |
 | `--gpu-memory-utilization` | share of the GPU vLLM may take. What the weights leave over becomes the KV cache, the model's working memory |
-| `--enforce-eager` (gib087) | skips recording CUDA graphs, which ran out of memory on another 32 GB card in vLLM's own recipe. Costs some speed |
+| `--enforce-eager` (gib087) | skips recording CUDA graphs, which ran out of memory on another 32 GB card in vLLM's own recipe. Recording them here gained only 2-3 % speed (21 Dec 2026) |
 | `--host 127.0.0.1` + random key | both machines are shared: nobody else can use the server |
 
 ## Knobs
@@ -136,7 +136,6 @@ Server and evaluation share one job because they need the same GPU and talk over
 | `SEEDS` | `0` | repeats. DAAAM uses the number only as a file label. For a local model our wrapper sends it along (`--send-seed`), because vLLM's random generator starts from 0 at every server start: without it, the first seed of every job gave the same answers. OpenAI's API gets no seed |
 | `QUESTIONS` | all | question file of a split |
 | `PARALLEL_SEEDS` | `0` | `1`: one process per seed at the same time. The server answers them together, so the whole evaluation is faster; per request it is slower, and long prompts of different seeds share the KV cache. Seq 3 split, 21 Dec 2026: 30 min instead of 50-60. Text answers differ from a sequential run with the same seeds, because the server batches requests differently |
-| `EAGER` | `1` | gib087 only. `0` lets vLLM record CUDA graphs: fits (0.14 GiB, KV cache still about 230k tokens) but gains only about 2-3 %: 30.8 instead of 30.2 tokens/s (21 Dec 2026) |
 | `RUN_LABEL` | empty | appended to the results folder (`oc_navqa_<split>_<label>`), so a test doesn't mix with real results |
 | `VLLM_PORT`, `VLLM_EXTRA` | | other port; extra `vllm serve` flags |
 
