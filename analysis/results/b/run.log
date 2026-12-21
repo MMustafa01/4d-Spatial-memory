@@ -1,0 +1,59 @@
+8213 frames, 5417 processed, 1731 tracks, 1253 reference objects (1 captioned with < 8 obs left out)
+new objects per window: {'windows': 822, 'windows_with_processing': 821, 'new_mean': 1.52, 'new_std': 1.88, 'new_cv': 1.23, 'new_max': 20, 'gini': 0.582, 'zero_share_all': 0.345, 'zero_share_processed': 0.345, 'top10pct_windows_share_of_new': 0.37}
+{'method': 'stride', 'param': 1, 'frames': 5417.0, 'recall': 1.0, 'recall_min': 1.0}
+{'method': 'stride', 'param': 2, 'frames': 2708.5, 'recall': 0.7561851556264965, 'recall_min': 0.7525937749401437}
+{'method': 'stride', 'param': 3, 'frames': 1805.6666666666667, 'recall': 0.6400638467677574, 'recall_min': 0.6384676775738228}
+{'method': 'stride', 'param': 4, 'frames': 1354.25, 'recall': 0.5283320031923384, 'recall_min': 0.5259377494014366}
+{'method': 'stride', 'param': 5, 'frames': 1083.4, 'recall': 0.4451715881883479, 'recall_min': 0.4405426975259378}
+{'method': 'stride', 'param': 6, 'frames': 902.8333333333334, 'recall': 0.3745677041766427, 'recall_min': 0.37031125299281725}
+{'method': 'stride', 'param': 7, 'frames': 773.8571428571429, 'recall': 0.312279101584768, 'recall_min': 0.30965682362330404}
+{'method': 'stride', 'param': 8, 'frames': 677.125, 'recall': 0.26915403032721463, 'recall_min': 0.266560255387071}
+{'method': 'stride', 'param': 9, 'frames': 601.8888888888889, 'recall': 0.23055777245721376, 'recall_min': 0.22505985634477255}
+{'method': 'stride', 'param': 10, 'frames': 541.7, 'recall': 0.19912210694333599, 'recall_min': 0.19553072625698323}
+{'method': 'uniform', 'param': 0.5, 'frames': 2708.0, 'recall': 0.7525937749401437}
+{'method': 'uniform', 'param': 0.55, 'frames': 2979.0, 'recall': 0.7837190742218675}
+{'method': 'uniform', 'param': 0.6, 'frames': 3250.0, 'recall': 0.8132482043096568}
+{'method': 'uniform', 'param': 0.65, 'frames': 3521.0, 'recall': 0.8387869114126097}
+{'method': 'uniform', 'param': 0.7, 'frames': 3791.0, 'recall': 0.8731045490822027}
+{'method': 'uniform', 'param': 0.75, 'frames': 4062.0, 'recall': 0.8994413407821229}
+{'method': 'uniform', 'param': 0.8, 'frames': 4333.0, 'recall': 0.9201915403032721}
+{'method': 'uniform', 'param': 0.85, 'frames': 4604.0, 'recall': 0.9481245011971269}
+{'method': 'uniform', 'param': 0.9, 'frames': 4875.0, 'recall': 0.965682362330407}
+{'method': 'uniform', 'param': 0.95, 'frames': 5146.0, 'recall': 0.9848363926576217}
+{'method': 'uniform', 'param': 1.0, 'frames': 5417.0, 'recall': 1.0}
+{'method': 'oracle_min_windows', 'param': 0.5, 'frames': 501.0, 'windows': 61, 'recall': 0.5003990422984836, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.6, 'frames': 645.0, 'windows': 88, 'recall': 0.6001596169193935, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.7, 'frames': 882.0, 'windows': 124, 'recall': 0.7007182761372706, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.8, 'frames': 1185.0, 'windows': 173, 'recall': 0.8004788507581804, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.85, 'frames': 1389.0, 'windows': 206, 'recall': 0.8507581803671189, 'solver_status': 0, 'mip_gap': 6.898473162719414e-16}
+{'method': 'oracle_min_windows', 'param': 0.9, 'frames': 1633.0, 'windows': 255, 'recall': 0.9002394253790902, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.95, 'frames': 2055.0, 'windows': 318, 'recall': 0.9505187549880287, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_frames', 'param': 0.95, 'frames': 1923.0, 'windows': 323, 'recall': 0.9505187549880287, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 0.98, 'frames': 2288.0, 'windows': 359, 'recall': 0.9800478850758181, 'solver_status': 0, 'mip_gap': 0.0}
+{'method': 'oracle_min_windows', 'param': 1.0, 'frames': 2588.0, 'windows': 411, 'recall': 1.0, 'solver_status': 0, 'mip_gap': 0.0}
+{
+ "best_stride": {
+  "method": "stride",
+  "param": 1,
+  "frames": 5417.0,
+  "recall": 1.0,
+  "recall_min": 1.0
+ },
+ "best_uniform": {
+  "method": "uniform",
+  "param": 0.9,
+  "frames": 4875.0,
+  "recall": 0.965682362330407
+ },
+ "oracle": {
+  "method": "oracle_min_windows",
+  "param": 0.95,
+  "frames": 2055.0,
+  "windows": 318,
+  "recall": 0.9505187549880287,
+  "solver_status": 0,
+  "mip_gap": 0.0
+ },
+ "headroom_vs_stride_frames_saved": 0.621,
+ "headroom_vs_uniform_frames_saved": 0.578
+}

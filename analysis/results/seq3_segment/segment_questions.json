@@ -1,0 +1,270 @@
+{
+  "version": 0.1,
+  "data": [
+    {
+      "id": "3_LONG_e9c21145-3a55-41a6-b48f-e8d0b1452fb3",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Did I see red sofas with people sitting on them?",
+      "type": "binary",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "text": [
+          "Yes",
+          "Yes"
+        ]
+      }
+    },
+    {
+      "id": "3_LONG_3a877fd4-beaf-4f2f-b1dc-9d461707dd2d",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1147.8575432300568,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986834.070476,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1147.86 seconds from start and you are located at [-46.94, 175.21, -1.09]. \n Where did I see a horse sculpture?",
+      "type": "position",
+      "current_time": 1673986834.070476,
+      "answers": {
+        "position": [
+          -100.1460955,
+          163.9716075,
+          -2.164236
+        ],
+        "timestamp_with_answer": 1673986634.0
+      }
+    },
+    {
+      "id": "3_LONG_73204feb-ee1c-4567-a836-fe2db05bfb23",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Where did I see over 5 tables with people chatting there?",
+      "type": "position",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "position": [
+          -96.986878,
+          202.5529555,
+          -1.6209574999999998
+        ],
+        "timestamp_with_answer": 1673986700.0
+      }
+    },
+    {
+      "id": "3_LONG_84d8f2e1-734c-421b-8822-681b17756920",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Did you see the stairs inside the building?",
+      "type": "binary",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "text": [
+          "Yes",
+          "Yes"
+        ]
+      }
+    },
+    {
+      "id": "3_MEDIUM_bdb7c7ea-7e73-4565-9198-e10dfe218646",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Where did you see the stairs in the building?",
+      "type": "position",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "position": [
+          -99.380544,
+          201.1907025,
+          -1.6650105
+        ],
+        "timestamp_with_answer": 1673986678.0
+      }
+    },
+    {
+      "id": "3_MEDIUM_5a271ce5-912d-4e28-9140-bb9921444f6f",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n What's the color of the sculpture of the horse",
+      "type": "text",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "text": [
+          "Brown"
+        ]
+      }
+    },
+    {
+      "id": "3_MEDIUM_2d60058c-1488-43dd-847c-d40bc1e2859f",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Where did you last see a big wall art?",
+      "type": "position",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "position": [
+          -100.1460955,
+          163.9716075,
+          -2.164236
+        ],
+        "timestamp_with_answer": 1673986636.0
+      }
+    },
+    {
+      "id": "3_MEDIUM_2d2b8344-6797-4a57-91c3-2efd1c43f517",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.760379076004,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.973312,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.76 seconds from start and you are located at [-47.90, 160.77, -1.39]. \n Where did you last leave the building?",
+      "type": "position",
+      "current_time": 1673986864.973312,
+      "answers": {
+        "position": [
+          -85.8207905,
+          205.21381,
+          -1.5187205000000001
+        ],
+        "timestamp_with_answer": 1673986729.0
+      }
+    },
+    {
+      "id": "3_MEDIUM_63f85e28-3f42-4aa6-bd96-21a414394ccf",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1142.9568691253662,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986829.169802,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1142.96 seconds from start and you are located at [-46.6, 178.07, -1.04]. \n When did you leave the building?",
+      "type": "time",
+      "current_time": 1673986829.169802,
+      "answers": {
+        "text": [
+          "1.67 minutes ago"
+        ],
+        "time": 1.67
+      }
+    },
+    {
+      "id": "3_SHORT_a2be310a-5f69-416f-9aed-3c7d2d2b176c",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1136.206340789795,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986822.4192736,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1136.21 seconds from start and you are located at [-46.31, 183.76, -0.92]. \n Did you see a person wearing pink shoe?",
+      "type": "binary",
+      "current_time": 1673986822.4192736,
+      "answers": {
+        "text": [
+          "Yes",
+          "Yes"
+        ]
+      }
+    },
+    {
+      "id": "3_SHORT_55634471-144f-4470-8354-82f0f2c69842",
+      "length_category": "FULL_SEQUENCE",
+      "length": 1178.2103583812714,
+      "start_time": 1673985686.2129328,
+      "end_time": 1673986864.4232912,
+      "file_info": {
+        "qa_start_filename": "1673985684.762776.pkl",
+        "qa_end_filename": "1673987151.700181.pkl",
+        "context_start_filename": "1673985684.762776.pkl",
+        "context_end_filename": "1673987151.700181.pkl"
+      },
+      "question": "The current time is 1178.21 seconds from start and you are located at [-47.93, 160.78, -1.39]. \n Where did you see a blue truck?",
+      "type": "position",
+      "current_time": 1673986864.4232912,
+      "answers": {
+        "position": [
+          -49.510175000000004,
+          160.99575149999998,
+          -1.392011
+        ],
+        "timestamp_with_answer": 1673986852.0
+      }
+    }
+  ],
+  "segment": {
+    "sequence": 3,
+    "coda_frames": [
+      9400,
+      11799
+    ],
+    "time_range": [
+      1673986625.062896,
+      1673986864.973312
+    ],
+    "source": "../dev/DAAAM/data/oc-navqa/questions/3/human_qa_fullseq_v2_seconds.json"
+  }
+}

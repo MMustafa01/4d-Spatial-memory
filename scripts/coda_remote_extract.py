@@ -6,6 +6,14 @@ Reads the zip's index (a few MB), then fetches only the members whose path match
 the --include regexes. Files named ..._<frame>.<ext> can be thinned with --every N (keeps
 frames divisible by N); other files are always kept. Every file's CRC-32 is checked.
 Files that already exist with the right size are skipped, so a rerun continues.
+--skip-list names files that exist elsewhere (e.g. on the machine the data is relayed to,
+scripts/coda_relay.sh); --manifest writes "<size> <path>" of every selected file, to check
+that copy for completeness.
+
+Segment of sequence 3 (frames 9400-11799, both cameras), size check first:
+  python3 coda_remote_extract.py --seq 3 --dest /tmp/coda --frames 9400-11799 --list-only \\
+      --include '2d_rect/cam[01]/3/' --include 'poses/dense_global/3\\.txt$' \\
+      --include 'timestamps/3\\.txt$' --include 'calibrations/3/'
 
 Example: overview inputs for sequence 5, every 2nd cam0 frame:
   python3 coda_remote_extract.py --seq 5 --dest /tmp/coda --every 2 \\
@@ -127,8 +135,17 @@ def main():
     p.add_argument("--dest", required=True, type=Path, help="files land at DEST/<path in zip>")
     p.add_argument("--include", action="append", required=True, help="regex on the path in the zip (re.search)")
     p.add_argument("--every", type=int, default=1, help="keep frames divisible by N (frame-numbered files only)")
+    p.add_argument("--frames", help="A-B: keep only frame-numbered files with A <= frame <= B "
+                   "(other matched files, e.g. poses, are always kept)")
+    p.add_argument("--list-only", action="store_true",
+                   help="print what would be fetched (counts, sizes) and exit; nothing is written")
     p.add_argument("--workers", type=int, default=8, help="parallel range requests")
+    p.add_argument("--skip-list", type=Path,
+                   help="file with one zip path per line: not fetched (present elsewhere)")
+    p.add_argument("--manifest", type=Path,
+                   help="write '<size> <path>' for every selected file (before any skipping)")
     a = p.parse_args()
+    lo, hi = (int(x) for x in a.frames.split("-")) if a.frames else (None, None)
 
     url = URL.format(seq=a.seq)
     hf = HttpFile(url)
@@ -149,7 +166,7 @@ def main():
         if not matched:
             continue
         f = frame_of(name)
-        if f is not None and f % a.every:
+        if f is not None and (f % a.every or (lo is not None and not lo <= f <= hi)):
             continue
         for r in matched:
             hits[r.pattern] += 1
@@ -158,8 +175,20 @@ def main():
         print(f"  {n:6d} files  {pat}")
     if not all(hits.values()):
         raise SystemExit("ERROR: an --include pattern matched nothing")
+    if a.manifest:
+        a.manifest.parent.mkdir(parents=True, exist_ok=True)
+        a.manifest.write_text("".join(f"{zi.file_size} {zi.filename}\n" for zi in todo))
+        print(f"manifest: {a.manifest} ({len(todo)} files)")
+    if a.skip_list:
+        skip = set(a.skip_list.read_text().split("\n")) - {""}
+        n0 = len(todo)
+        todo = [zi for zi in todo if zi.filename not in skip]
+        print(f"skip list: {n0 - len(todo)} of {n0} selected files present elsewhere")
     total = sum(zi.compress_size for zi in todo)
-    print(f"fetching {len(todo)} files, {total / 1e9:.2f} GB ({100 * total / hf.size:.1f}% of the zip)")
+    print(f"{'would fetch' if a.list_only else 'fetching'} {len(todo)} files, {total / 1e9:.2f} GB "
+          f"({100 * total / hf.size:.1f}% of the zip)")
+    if a.list_only:
+        return 0
 
     a.dest.mkdir(parents=True, exist_ok=True)
     done = got = 0
@@ -169,9 +198,9 @@ def main():
         for fut in as_completed(futs):
             got += fut.result()          # re-raises a failed download
             done += 1
-            if done % 500 == 0 or done == len(todo):
+            if done % 100 == 0 or done == len(todo):
                 dt = max(time.time() - t0, 1e-6)
-                print(f"  {done}/{len(todo)} files, {got / 1e9:.2f} GB, {got / dt / 1e6:.0f} MB/s", flush=True)
+                print(f"  {done}/{len(todo)} files, {got / 1e9:.2f} GB, {got / dt / 1e6:.1f} MB/s", flush=True)
     print(f"done in {(time.time() - t0) / 60:.1f} min")
 
 

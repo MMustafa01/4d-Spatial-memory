@@ -1,0 +1,358 @@
+{
+  "version": 0.1,
+  "data": [
+    {
+      "id": "6_LONG_f6065dfb-213b-467e-9fd8-f0e67a772191",
+      "length_category": "FULL_SEQUENCE",
+      "length": 894.7110004425049,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765454.0517073,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 894.71 seconds from start and you are located at [-36.05, 318.36, 0.64]. \n Is it sunny outside?",
+      "type": "binary",
+      "current_time": 1674765454.0517073,
+      "answers": {
+        "text": [
+          "yes",
+          "yes"
+        ]
+      }
+    },
+    {
+      "id": "6_LONG_d0e0a27c-67f0-4186-b330-9148db321d15",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n Where is the nearest place to get food?",
+      "type": "position",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "position": [
+          -140.244327,
+          343.350904,
+          1.0797325
+        ],
+        "timestamp_with_answer": 1674765175.0
+      }
+    },
+    {
+      "id": "6_LONG_1dfb386f-cd34-43e4-ad57-cd4d0b70bcc2",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n Where is an ATM?",
+      "type": "position",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "position": [
+          -141.96859849999998,
+          352.89626450000003,
+          1.187251
+        ],
+        "timestamp_with_answer": 1674765195.0
+      }
+    },
+    {
+      "id": "6_LONG_82f2e531-d605-4a72-beab-095dd4b9e08f",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n What's the name of the coffee shop?",
+      "type": "text",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "text": [
+          "The name of the coffee shop is Longhorn Coffee Co"
+        ]
+      }
+    },
+    {
+      "id": "6_LONG_9acacace-2350-4ad0-8eb1-7182a39cf6e8",
+      "length_category": "FULL_SEQUENCE",
+      "length": 903.9606347084045,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765463.3013415,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 903.96 seconds from start and you are located at [-38.11, 311.13, 0.62]. \n Where is the closest place to eat outside?",
+      "type": "position",
+      "current_time": 1674765463.3013415,
+      "answers": {
+        "position": [
+          -50.3741225,
+          295.13988900000004,
+          0.6373610000000001
+        ],
+        "timestamp_with_answer": 1674765035.0
+      }
+    },
+    {
+      "id": "6_LONG_628ccb31-49df-457d-b43a-c247d3a9b82f",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n Where is the nearest AED?",
+      "type": "position",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "position": [
+          -96.1245595,
+          363.8638155,
+          1.1313515
+        ],
+        "timestamp_with_answer": 1674765284.0
+      }
+    },
+    {
+      "id": "6_LONG_7c5b8ad3-242a-4a35-abb9-eca2fd2c2402",
+      "length_category": "FULL_SEQUENCE",
+      "length": 928.3602001667023,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765487.700907,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 928.36 seconds from start and you are located at [-42.71, 290.14, 0.35]. \n What was the color of the food truck?",
+      "type": "text",
+      "current_time": 1674765487.700907,
+      "answers": {
+        "text": [
+          "The food truck was yellow"
+        ]
+      }
+    },
+    {
+      "id": "6_LONG_258dba25-f218-436e-ab68-c742babc97ef",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n Did you see any bike racks?",
+      "type": "binary",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "text": [
+          "yes",
+          "yes"
+        ]
+      }
+    },
+    {
+      "id": "6_LONG_fc569d7c-6544-4dc1-9591-baee636e5cb2",
+      "length_category": "FULL_SEQUENCE",
+      "length": 905.709724187851,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765465.050431,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 905.71 seconds from start and you are located at [-38.11, 311.13, 0.62]. \n Where did you see a crowd of people standing?",
+      "type": "position",
+      "current_time": 1674765465.050431,
+      "answers": {
+        "position": [
+          -30.762138999999998,
+          343.395671,
+          0.6609545
+        ],
+        "timestamp_with_answer": 1674765426.0
+      }
+    },
+    {
+      "id": "6_MEDIUM_4701bd3d-352e-40d4-94fe-3d2a18edbd23",
+      "length_category": "FULL_SEQUENCE",
+      "length": 857.9108364582062,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765417.2515433,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 857.91 seconds from start and you are located at [-29.73, 352.01, 0.69]. \n Can you take me to the restroom near the food court?",
+      "type": "position",
+      "current_time": 1674765417.2515433,
+      "answers": {
+        "position": [
+          -96.1245595,
+          363.8638155,
+          1.1313515
+        ],
+        "timestamp_with_answer": 1674765282.0
+      }
+    },
+    {
+      "id": "6_MEDIUM_abc888ec-e5a1-4ba9-8612-cc4fec8549f2",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n Where did you see orange cones?",
+      "type": "position",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "position": [
+          -32.3015175,
+          331.971688,
+          0.64157
+        ],
+        "timestamp_with_answer": 1674765438.0
+      }
+    },
+    {
+      "id": "6_MEDIUM_a60e24ac-50b6-49e7-8c68-abfd677d4ea5",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n What does the food truck sell?",
+      "type": "text",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "text": [
+          "The food truck sells pretzels"
+        ]
+      }
+    },
+    {
+      "id": "6_SHORT_0a24625a-bc44-4bab-8cc7-5e5fc31eb0b0",
+      "length_category": "FULL_SEQUENCE",
+      "length": 937.7103130817413,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765497.05102,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 937.71 seconds from start and you are located at [-39.50, 282.33, 0.24]. \n What was the color of the semi truck",
+      "type": "text",
+      "current_time": 1674765497.05102,
+      "answers": {
+        "text": [
+          "yellow"
+        ]
+      }
+    },
+    {
+      "id": "6_SHORT_4b6d1d26-871c-43ee-9e86-98d1cf75a132",
+      "length_category": "FULL_SEQUENCE",
+      "length": 830.360392332077,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765389.7010992,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 830.36 seconds from start and you are located at [-25.95, 370.17, 0.7]. \n What was the color of shoes of the person who opened the door for you?",
+      "type": "text",
+      "current_time": 1674765389.7010992,
+      "answers": {
+        "text": [
+          "The person who opened the door for me was wearing white shoes"
+        ]
+      }
+    },
+    {
+      "id": "6_SHORT_2732dae9-2d64-4bc1-b36e-1adf39854dc3",
+      "length_category": "FULL_SEQUENCE",
+      "length": 708.3633663654327,
+      "start_time": 1674764559.3407068,
+      "end_time": 1674765267.7040732,
+      "file_info": {
+        "qa_start_filename": "1674764557.890553.pkl",
+        "qa_end_filename": "1674765910.937432.pkl",
+        "context_start_filename": "1674764557.890553.pkl",
+        "context_end_filename": "1674765910.937432.pkl"
+      },
+      "question": "The current time is 708.36 seconds from start and you are located at [-110.26, 365.94, 1.44]. \n Where is the nearest fire extinguisher?",
+      "type": "position",
+      "current_time": 1674765267.7040732,
+      "answers": {
+        "position": [
+          -142.74811549999998,
+          353.28170650000004,
+          1.2291150000000002
+        ],
+        "timestamp_with_answer": 1674765202.0
+      }
+    }
+  ],
+  "segment": {
+    "sequence": 6,
+    "coda_frames": [
+      4164,
+      9392
+    ],
+    "time_range": [
+      1674764974.229712,
+      1674765497.05102
+    ],
+    "source": "/home/syed-mustafa/developer/4d_Spatial/dev/DAAAM/data/oc-navqa/questions/6/human_qa_fullseq_v2_seconds.json"
+  }
+}

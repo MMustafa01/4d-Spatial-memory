@@ -28,12 +28,14 @@
 #
 # Submit from the repo root on Marvin:
 #   mkdir -p logs && sbatch slurm/depth_foundationstereo.sbatch 0
+# Segment folder instead of the default CODa root:
+#   CODA_ROOT=$WS/data/coda/segments/seq3_9400_11799 sbatch --time=02:00:00 slurm/depth_foundationstereo.sbatch 3
 
 set -euo pipefail
 SEQ=${1:-0}
 WS=${WS:-$(ws_find daaam)}
 IMG=$(readlink -f "$WS/images/daaam.sif")
-CODA_ROOT=$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")
+CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}   # override: a segment folder (scripts/make_coda_segment.py)
 
 FS_REPO=https://github.com/nicogorlo/FoundationStereo.git
 FS_COMMIT=132a18ef5af47a27ae99f7f639f7cad3c979eb9b   # master as read on 7 Dec 2026

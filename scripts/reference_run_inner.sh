@@ -55,11 +55,14 @@ if [ "${BAG_ONLY:-0}" = "1" ]; then exit 0; fi
 # ros2 bag play reads the SQLite bag with small random reads; on Lustre that ran at ~100 KB/s
 # and the player never started publishing (8 Dec, job 29561304). A sequential copy to the
 # node's local /tmp (NVMe, bound into the container by default) avoids that.
+# LOCAL_BAG_COPY=0 (Docker runner): the bag already is on a local disk; skip the copy.
 PLAY_BAG=$BAG_DIR
 LOCAL_BAG=/tmp/${USER}_bag_${SLURM_JOB_ID:-$$}
 need_kb=$(( $(du -sk "$BAG_DIR" | cut -f1) + 5*1024*1024 ))
 free_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
-if [ "$free_kb" -gt "$need_kb" ]; then
+if [ "${LOCAL_BAG_COPY:-1}" = "0" ]; then
+    echo "[$(ts)] playing the bag in place (LOCAL_BAG_COPY=0)"
+elif [ "$free_kb" -gt "$need_kb" ]; then
     echo "[$(ts)] copying bag to node-local $LOCAL_BAG ($(du -sh "$BAG_DIR" | cut -f1))"
     COPY_START=$(date +%s)
     cp -r "$BAG_DIR" "$LOCAL_BAG"
@@ -81,6 +84,7 @@ LAUNCH_PID=$!
 # and this does nothing.
 stop_launch() {
     if [ -n "${REC_PID:-}" ]; then kill -TERM "$REC_PID" 2>/dev/null || true; fi
+    if [ -n "${LAG_PID:-}" ]; then kill -INT "$LAG_PID" 2>/dev/null || true; fi
     kill -0 $LAUNCH_PID 2>/dev/null || return 0
     echo "[$(ts)] stopping launch"
     kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
@@ -111,13 +115,21 @@ sleep 30
 # --- Optional: record DAAAM's outputs for later replay/visualisation ---
 # Everything except the input images and the per-frame segmentation images (large).
 REC_PID=
-if [ "${RECORD_OUTPUTS:-1}" = "1" ]; then
+if [ "${RECORD_OUTPUTS:-0}" = "1" ]; then
     ros2 bag record -a --use-sim-time -o "$RUN_DIR/outputs_bag" \
         --exclude-regex '^/(cam0|cam1|segmentation)/.*' \
         > "$RUN_DIR/logs/record.log" 2>&1 &
     REC_PID=$!
     sleep 5
 fi
+
+# --- Lag log: sim time at which each DAAAM label image arrives vs its camera stamp ---
+# Hydra drops a frame once DAAAM's label is later than its queue covers (report seq0, Hydra section);
+# this measures that lag directly. Header stamps only, no images stored.
+LAG_PID=
+python3 "$(dirname "$0")/label_lag_logger.py" "$RUN_DIR/output/label_lag.csv" \
+    > "$RUN_DIR/logs/label_lag_logger.log" 2>&1 &
+LAG_PID=$!
 
 # --- 4. Play the bag at PLAY_RATE (default 1x; RUNNING.md §4, terminal 2, minus -p) ---
 # 0.5x tests whether Hydra's gaps come from DAAAM falling behind the camera (report seq0, Hydra section).
@@ -152,4 +164,11 @@ stop_recorder() {
     wait "$REC_PID" 2>/dev/null || true
 }
 stop_recorder
+if [ -n "${LAG_PID:-}" ]; then
+    kill -INT "$LAG_PID" 2>/dev/null || true
+    for i in $(seq 1 6); do kill -0 "$LAG_PID" 2>/dev/null || break; sleep 5; done
+    kill -KILL "$LAG_PID" 2>/dev/null || true
+    wait "$LAG_PID" 2>/dev/null || true
+    echo "[$(ts)] lag log: $(( $(wc -l < "$RUN_DIR/output/label_lag.csv") - 1 )) label images"
+fi
 echo "[$(ts)] pipeline stopped"

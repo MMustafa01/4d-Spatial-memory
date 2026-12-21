@@ -1,0 +1,12 @@
+# Docker build context = repo root (scripts/docker/build_image.sh); send only what
+# container/docker/Dockerfile copies. At the root so the classic builder reads it too.
+*
+!DAAAM
+!container/daaam.def
+!container/repos.lock.yaml
+!container/pip.lock.txt
+!container/docker/def_section.sh
+!container/docker/entrypoint.sh
+DAAAM/checkpoints
+DAAAM/output
+DAAAM/.git
