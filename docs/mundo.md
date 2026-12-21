@@ -2,7 +2,7 @@
 
 [Mundo](https://github.com/Luo-Yihang/Mundo) (arXiv 2611.37932) turns photos of a place into a **proxy world**: every object is a box with a category, a pose and physical properties, stored as a scene program (`scene.json`). MuJoCo simulates it, and a video model renders the result in the look of the photos.
 
-This setup covers the first two parts on gib087, on the CPU only:
+This setup covers the first two parts on gib087, on the CPU (finer shapes: GPU, see below):
 - **Physics:** MuJoCo.
 - **Proxy video:** flat colours, one colour per category.
 
@@ -25,6 +25,24 @@ From the repo root on gib087 (CS VPN on). Each command takes seconds, except the
 **Why Mesa and micromamba:**
 - **Mesa** draws the proxy frames on the CPU. Mundo's video model was trained on frames drawn exactly this way.
 - **micromamba** is a small conda that installs Mesa ≥ 26 inside the image. Nothing is installed on gib087 itself.
+
+## Finer shapes (GPU, Claude)
+Mundo's Shapes step (`Mundo/examples/interact/simulation.py`, `model_shapes`) replaces an object's box with 1–14 boxes, cylinders and cones:
+1. SAM 3 outlines the object in the photos.
+2. Claude writes the parts.
+3. A tool fits them to the outlines.
+4. Claude corrects them once against the photos.
+
+`scripts/mundo/shapes.py` calls it; Mundo itself is unchanged.
+
+| Command | What it does |
+|---|---|
+| `scripts/docker/mundo.sh build-gpu` | Image `mundo-gpu`: `mundo-lite` + torch 2.11 (CUDA 12.8), transformers, Claude Code CLI |
+| `scripts/docker/mundo.sh sam3` | Downloads SAM 3 to `$WS/weights/sam3` (gated; uses `$WS/secrets/hf.env`) |
+| `scripts/docker/bg.sh scripts/docker/mundo.sh shapes` | Runs Shapes for `$SHAPE_OBJECTS` (default: `monitor_central`, `desk_left`, `chair_left`, `bin_red`) with `$WS/secrets/claude.env`. Output: `$WS/runs/mundo/shapes/<time>/refined.json`, `agent_calls.json` (time and tokens per call) and `agent/` (every prompt, picture and answer) |
+| `REFINED=<run>/refined.json scripts/docker/mundo.sh viewer` | The viewer with those shapes (`selftest` takes `REFINED` too) |
+
+It uses the Claude quota of the token in `claude.env`: a few calls with pictures per object.
 
 ## Open the viewer from the laptop
 1. Start it on gib087: `scripts/docker/bg.sh scripts/docker/mundo.sh viewer`.

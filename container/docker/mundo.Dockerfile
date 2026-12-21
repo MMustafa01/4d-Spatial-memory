@@ -1,7 +1,8 @@
-# Small CPU image for Mundo's proxy world: physics (MuJoCo), proxy frames (Mesa, software) and the browser
-# viewer (viser). No torch, no model weights. Mundo's code is not copied in: the repo is mounted at run time.
+# Images for Mundo's proxy world. Mundo's code is not copied in: the repo is mounted at run time.
 # Built and used by scripts/docker/mundo.sh; see docs/mundo.md.
-FROM mambaorg/micromamba:2.10-ubuntu24.04
+#   lite  CPU only: physics (MuJoCo), proxy frames (Mesa, software) and the browser viewer (viser). No torch.
+#   gpu   lite + torch, transformers (SAM 3) and the Claude Code CLI: Mundo's Shapes step. No model weights.
+FROM mambaorg/micromamba:2.10-ubuntu24.04 AS lite
 
 # Mesa >= 26 and Python 3.11 as in Mundo's README (conda-forge); Mundo draws proxy frames with this Mesa.
 RUN micromamba install -y -n base -c conda-forge python=3.11 "mesalib=26.3.2" "ffmpeg=7.*" \
@@ -13,3 +14,15 @@ RUN micromamba run -n base pip install --no-cache-dir \
     mujoco==3.17.0 PyOpenGL==4.0.0 viser==1.1.1
 
 ENV PATH=/opt/conda/bin:$PATH MUNDO_MESA_PREFIX=/opt/conda
+
+
+FROM lite AS gpu
+
+# Node.js for the Claude Code CLI (Mundo's agent backend "claude" calls `claude -p`).
+RUN micromamba install -y -n base -c conda-forge "nodejs=22.*" && micromamba clean -a -y \
+    && npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.352 && npm cache clean --force
+
+# SAM 3 runs through transformers (Mundo requires >= 5.15); torch for CUDA 12.8 (driver 620 on gib087).
+RUN micromamba run -n base pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0 \
+    && micromamba run -n base pip install --no-cache-dir \
+    transformers==5.27.1 accelerate==1.16.0 safetensors huggingface_hub==2.8.0

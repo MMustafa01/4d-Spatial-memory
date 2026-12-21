@@ -2,6 +2,7 @@
 
   python scripts/mundo/world_viewer.py --world Mundo/examples/assets/office/world --out <folder>   # viewer
   python scripts/mundo/world_viewer.py --world ... --out <folder> --selftest                       # no browser
+  ... --refined <shapes out>/refined.json      finer shapes from scripts/mundo/shapes.py instead of boxes
 
 Only the objects in FREE move (central monitor, both bins); everything else stays fixed, as in Mundo's own
 simulation (mundo/simulate/dynamics.py). Their mass, friction and restitution are estimates: the monitor's are the
@@ -47,13 +48,14 @@ HFOV = 70.0  # degrees, Mundo's default
 class World:
     """The proxy world in MuJoCo with the FREE objects set free. All access goes through `lock`."""
 
-    def __init__(self, scene):
+    def __init__(self, scene, refined=None):
         import mujoco
 
         self.mj, self.scene, self.lock = mujoco, scene, threading.RLock()
         self.spec = dict(
             moving=[dict(id=i, mass=m, friction=f, restitution=e) for i, (m, f, e) in FREE.items()],
             gravity=[0.0, 0.0, -9.81],
+            refined=refined or {},  # {id: {'parts': [...]}}: Mundo's compile_model draws and collides these parts
         )
         self.model, mapping, self.edited = dynamics.compile_model(scene.proxy, self.spec)
         self.data = mujoco.MjData(self.model)
@@ -255,9 +257,15 @@ def selftest(world, out, workers):
 
     check(world.model.njnt == len(FREE), f"only the {len(FREE)} free objects can move ({world.model.njnt} joints)")
     tick = time.perf_counter()
+    start = {i: (world.data.xpos[b].copy(), world.data.xmat[b].reshape(3, 3)[:, 2].copy()) for i, b in world.bodies.items()}
     world.step(hz)  # 1 s
     speeds = {i: float(np.linalg.norm(world.data.cvel[b, 3:])) for i, b in world.bodies.items()}
     check(all(v < 0.05 for v in speeds.values()), f"free objects at rest after 1 s: {np.round(list(speeds.values()), 3)}")
+    # not a check of the viewer but of the world: does an untouched object stay where it was put?
+    for i, b in world.bodies.items():
+        drift = float(np.linalg.norm(world.data.xpos[b] - start[i][0]))
+        tilt = float(np.degrees(np.arccos(np.clip(world.data.xmat[b].reshape(3, 3)[:, 2] @ start[i][1], -1, 1))))
+        print(f"{'note ' if drift < 0.02 and tilt < 5 else 'WARN '} untouched for 1 s, {i} moved {drift:.2f} m and tilted {tilt:.0f}°", flush=True)
     b = world.bodies["monitor_central"]
     before = world.data.xpos[b].copy()
     camera = before + np.array([0.0, 1.5, 0.3])  # in front of the monitor, pushing along -y
@@ -293,8 +301,10 @@ def main():
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--selftest", action="store_true", help="run the checks without a browser and exit")
     p.add_argument("--workers", type=int, help="processes that draw proxy frames (default: Mundo's)")
+    p.add_argument("--refined", help="refined.json of scripts/mundo/shapes.py: those objects get their finer shapes")
     args = p.parse_args()
-    world, out = World(Scene.load(args.world)), Path(args.out)
+    refined = json.loads(Path(args.refined).read_text()) if args.refined else None
+    world, out = World(Scene.load(args.world), refined), Path(args.out)
     if args.selftest:
         raise SystemExit(selftest(world, out, args.workers))
     serve(world, out, args.host, args.port)
