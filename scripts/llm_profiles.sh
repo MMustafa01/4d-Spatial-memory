@@ -10,6 +10,7 @@
 #   EFFORT=medium   thinking depth: off | low | medium | xhigh. Part of the results folder name.
 #   THINK_BUDGET=8192  most thinking tokens per request; then the model must answer. Normal answers stay
 #                   below 5000 tokens, but one in ~35 never stopped (20 Dec 2026, over 20000 tokens).
+#   EAGER=1         nvfp4-qad only: 0 drops --enforce-eager, so vLLM records CUDA graphs (faster, more memory)
 #   VLLM_PORT       port on 127.0.0.1 (default 8077; the Slurm job derives its own)
 #   VLLM_EXTRA      extra `vllm serve` flags, e.g. VLLM_EXTRA="--max-model-len 32768"
 
@@ -27,7 +28,8 @@ llm_profile() {
             # The desktop uses ~1 GB of this GPU. Eager mode: vLLM's recipe for this model reports
             # out-of-memory while recording CUDA graphs on another 32 GB card.
             # 196608: the KV cache holds 227k tokens here; seq 6 needed more than 131072 (20 Dec 2026).
-            gpu_args=(--gpu-memory-utilization 0.85 --enforce-eager --max-model-len 196608) ;;
+            gpu_args=(--gpu-memory-utilization 0.85 --max-model-len 196608)
+            [ "${EAGER:-1}" = 1 ] && gpu_args+=(--enforce-eager) ;;
         fp8)        # 8-bit, 30.9 GB: Marvin mlgpu (A40, 48 GB)
             LLM_REPO=Qwen/Qwen3.8-27B-FP8
             LLM_REV=c3a462cc3d38cf351f3b26cbd763469eeb74ef81

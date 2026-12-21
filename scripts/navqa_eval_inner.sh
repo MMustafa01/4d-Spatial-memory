@@ -4,6 +4,8 @@
 #   THINK_BUDGET   most thinking tokens per request (local LLM only, scripts/llm_profiles.sh)
 #   KEY_FILE   file with OPENAI_API_KEY (and OPENAI_BASE_URL for a local server); read here, so the key
 #              never shows up on a command line or in the log
+#   PARALLEL_SEEDS=1  one evaluation process per seed at the same time (local LLM: the server answers several
+#              requests at once). Then one more call only aggregates.
 #   PHASES     "prepare qa" (default) or one of them:
 #                prepare  embeddings + place clustering; no LLM involved
 #                qa       region summaries + questions; needs the LLM
@@ -37,16 +39,36 @@ if [[ " $PHASES " == *" qa "* ]]; then
         python3 "$REPO_DIR/scripts/smoke_llm.py" --model "$MODEL" 2>&1 | tee "$EVAL_DIR/logs/smoke_llm.log"
         # Local: no cost; a thinking model on one GPU can need more than DAAAM's 120 s per request.
         LLM_ARGS="--timeout 900 --thinking-budget ${THINK_BUDGET:-0} --final-turn --send-seed --price-in 0 --price-out 0"
-        LLM_ARGS+=" --trace $EVAL_DIR/logs/llm_trace_$(date +%Y%m%d_%H%M%S).jsonl"
+        [ "${PARALLEL_SEEDS:-0}" = 1 ] || LLM_ARGS+=" --trace $EVAL_DIR/logs/llm_trace_$(date +%Y%m%d_%H%M%S).jsonl"
     fi
     if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
         step "summarize_regions ($MODEL)"
         python3 scripts/summarize_regions.py --data-dir "$EVAL_DIR" --model-name "$MODEL" \
             --n-samples "$N_SAMPLES" 2>&1 | tee "$EVAL_DIR/logs/summarize_regions.log"
     fi
-    step "eval_navqa ($MODEL, seeds $SEEDS)"
     # shellcheck disable=SC2086  # word splitting wanted
-    python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$SEEDS" $Q_ARGS \
-        ${LLM_ARGS:-} --out "$EVAL_DIR/$QA_OUT" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json" \
-        2>&1 | tee -a "$EVAL_DIR/logs/eval_navqa.log"
+    eval_navqa() {  # <seeds> [extra args]
+        local seeds=$1; shift
+        python3 "$REPO_DIR/scripts/eval_navqa_model.py" --daaam-dir "$D" --model "$MODEL" --seeds "$seeds" $Q_ARGS \
+            ${LLM_ARGS:-} "$@" --out "$EVAL_DIR/$QA_OUT" "$SEQ=$EVAL_DIR/clustered_dsg_with_summaries.json"
+    }
+    if [ "${PARALLEL_SEEDS:-0}" = 1 ]; then
+        step "eval_navqa ($MODEL, seeds $SEEDS, in parallel)"
+        pids=()
+        for s in ${SEEDS//,/ }; do
+            # own log and trace per seed; the parallel outputs would interleave otherwise
+            if [ -n "${LLM_ARGS:-}" ]; then trace=(--trace "$EVAL_DIR/logs/llm_trace_seed${s}_$(date +%Y%m%d_%H%M%S).jsonl"); else trace=(); fi
+            eval_navqa "$s" "${trace[@]}" > "$EVAL_DIR/logs/eval_navqa_seed$s.log" 2>&1 &
+            pids+=($!); echo "seed $s: pid $!, log $EVAL_DIR/logs/eval_navqa_seed$s.log"
+        done
+        failed=0
+        for p in "${pids[@]}"; do wait "$p" || failed=1; done
+        [ $failed = 0 ] || { echo "ERROR: a seed failed, see logs/eval_navqa_seed*.log"; exit 1; }
+        grep -h "^\[seq" "$EVAL_DIR"/logs/eval_navqa_seed*.log | grep -E "\] \{" | tee -a "$EVAL_DIR/logs/eval_navqa.log"
+        step "aggregate seeds $SEEDS"
+    else
+        step "eval_navqa ($MODEL, seeds $SEEDS)"
+    fi
+    # Sequential: answers every seed. Parallel: all seeds are done, so this only aggregates.
+    eval_navqa "$SEEDS" 2>&1 | tee -a "$EVAL_DIR/logs/eval_navqa.log"
 fi

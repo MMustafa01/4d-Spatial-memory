@@ -42,6 +42,7 @@ if [ -n "$QUESTIONS" ]; then
     QUESTIONS=$(readlink -f "$QUESTIONS"); test -s "$QUESTIONS" || { echo "ERROR: no $QUESTIONS"; exit 1; }
     QA_OUT=oc_navqa_$(basename "$(dirname "$QUESTIONS")"); Q_ARGS="--questions $QUESTIONS"
 fi
+QA_OUT=$QA_OUT${RUN_LABEL:+_$RUN_LABEL}   # RUN_LABEL: separate results folder, e.g. for a speed test
 mkdir -p "$EVAL_DIR/logs"
 for f in dsg.json corrections.yaml background_objects.yaml pipeline_config.yaml; do
     test -s "$OUT/$f" || { echo "ERROR: missing $OUT/$f"; exit 1; }
@@ -80,7 +81,7 @@ navqa_phase() {
     img_exec "$@" --name "daaam-navqa-$JOB_ID" \
         -v "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
         -e EVAL_DIR -e MODEL -e SEEDS -e SEQ -e N_SAMPLES -e REPO_DIR -e QA_OUT -e Q_ARGS -e KEY_FILE \
-        -e PHASES="$phases" -e THINK_BUDGET="${THINK_BUDGET:-0}" \
+        -e PHASES="$phases" -e THINK_BUDGET="${THINK_BUDGET:-0}" -e PARALLEL_SEEDS="${PARALLEL_SEEDS:-0}" \
         -- bash "$REPO_DIR/scripts/navqa_eval_inner.sh"
 }
 if [ -z "$LLM" ]; then
