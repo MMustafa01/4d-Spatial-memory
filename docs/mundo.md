@@ -1,0 +1,51 @@
+# Mundo: the office proxy world on gib087
+
+[Mundo](https://github.com/Luo-Yihang/Mundo) (arXiv 2611.37932) turns photos of a place into a **proxy world**: every object is a box with a category, a pose and physical properties, stored as a scene program (`scene.json`). MuJoCo simulates it, and a video model renders the result in the look of the photos.
+
+This setup covers the first two parts on gib087, on the CPU only:
+- **Physics:** MuJoCo.
+- **Proxy video:** flat colours, one colour per category.
+
+The photoreal video model doesn't fit on gib087's 32 GB GPU (it needs ~40 GB + ~51 GB); it is planned for a Marvin A100.
+
+Mundo is the submodule `Mundo/` (our fork, unmodified). Its office example ships as a ready-made proxy world: `Mundo/examples/assets/office/world`, built by the authors from 48 photos of ScanNet++ scene `09bced689e`.
+
+## Commands
+From the repo root on gib087 (CS VPN on). Each command takes seconds, except the first build (~5 min).
+
+| Command | What it does | Output |
+|---|---|---|
+| `scripts/docker/mundo.sh build` | Builds the image `mundo-lite` (~2.7 GB): Python 3.11, Mesa 26, ffmpeg, MuJoCo, viser, no torch | image |
+| `scripts/docker/mundo.sh preview` | Mundo's own `preview` along the shipped camera path | `$WS/runs/mundo/office/proxy.mp4` (124 frames, 640×480, 5.2 s) |
+| `scripts/docker/mundo.sh selftest` | Viewer checks without a browser: settle, push the monitor, record a clip, reset | `PASSED`/`FAILED`, a clip in `clips/selftest/` |
+| `scripts/docker/bg.sh scripts/docker/mundo.sh viewer` | The browser viewer, in a tmux session | `http://127.0.0.1:8080` on gib087 |
+
+`WORLD=<folder>` picks another proxy world, `OUT=<folder>` another output folder, `PORT=` another port.
+
+**Why Mesa and micromamba:**
+- **Mesa** draws the proxy frames on the CPU. Mundo's video model was trained on frames drawn exactly this way.
+- **micromamba** is a small conda that installs Mesa ≥ 26 inside the image. Nothing is installed on gib087 itself.
+
+## Open the viewer from the laptop
+1. Start it on gib087: `scripts/docker/bg.sh scripts/docker/mundo.sh viewer`.
+2. On the laptop: `ssh -N -L 8080:localhost:8080 gib087`, then open `http://localhost:8080`.
+
+The tunnel forwards the laptop's port 8080 to gib087's own 127.0.0.1:8080. The viewer listens only there, so other users of the shared PC can't open it. `ssh -X` isn't needed.
+
+## Controls
+- **Click** the central monitor or a bin to push it where you clicked, along your line of sight.
+- **Push (N·s):** the size of the impulse. For the 4.2 kg monitor, 6 N·s gives a start speed of ~1.4 m/s.
+- **Gravity (m/s²):** 9.81 is Earth, 1.62 the Moon, 0 none.
+- **Pause** and **Reset**: Reset puts everything back where it started.
+- **Record 5 s clip:** keeps the next 124 frames from your current camera; push something right after clicking it. It writes `$WS/runs/mundo/office/clips/<time>/`:
+  - `proxy.mp4`: the proxy video
+  - `motion.npz`: poses of the free objects per frame, plus the camera
+  - `spec.json`: masses, friction, gravity
+
+## Limits
+- **Objects are boxes.** The monitor tips like a solid 19 × 59 × 47 cm block, not a thin screen on a stand.
+- **Mass and friction are estimates, as in the paper**, where the AI agent picks them from what an object is:
+  - monitor: 4.2 kg, friction 0.75 (paper, Fig. 2)
+  - bins: Mundo's guide values for a hollow plastic bin on carpet; their 1 kg mass is a guess
+- **Only the central monitor and the two bins move; the rest is fixed.** Push the monitor into a chair and the chair doesn't move. This is a choice, not a limit of Mundo, but freeing the chairs doesn't work yet: the desks are solid boxes and the chairs' boxes sit 26–39 cm inside them.
+- **The window-side monitor is fixed** because nothing is modelled under it; set free, it would fall.

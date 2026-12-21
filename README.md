@@ -7,6 +7,8 @@ Runs and evaluates [DAAAM](https://github.com/MIT-SPARK/DAAAM) on CODa sequences
 | Docker | gib087 (RTX 5000 Ada 32 GB) | [docs/docker.md](docs/docker.md) |
 | Apptainer + Slurm | Marvin (A40 48 GB, A100 80 GB) | [docs/apptainer.md](docs/apptainer.md), [cheatsheet](docs/marvin_cheatsheet.md) |
 
+[Mundo](docs/mundo.md) (submodule `Mundo/`): the office proxy world with live physics in a browser viewer, on gib087's CPU.
+
 ## Evaluate a run
 OC-NaVQA: an LLM answers questions about the scene graph of a finished run. Pick the LLM with `LLM=`. `<run>` is a folder in `$WS/runs/`. Run the commands from the repo root.
 
