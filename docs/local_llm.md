@@ -120,7 +120,7 @@ Server and evaluation share one job because they need the same GPU and talk over
 | `--default-chat-template-kwargs` | sets the thinking depth (`EFFORT`) |
 | `--reasoning-config` | the sentence vLLM inserts to end the thinking when `THINK_BUDGET` is used up |
 | `--override-generation-config` | caps every reply at 16384 tokens, as a backstop for requests without a budget (region summaries) |
-| `--max-model-len 131072` | longest conversation in tokens: prompt + thinking + answer. 65536 was too short for one question of the seq 3 split |
+| `--max-model-len` | longest conversation in tokens: prompt + thinking + answer. gib087: 196608, as much as its KV cache holds (227k tokens); 131072 was too short for 3 of 45 answers on the seq 6 split. Marvin: 262144, the model's maximum. Qwen's conversations grow longer than luna's: up to 400,000 characters of tool results |
 | `--max-num-seqs 4` | DAAAM asks one question at a time, so there is no need to reserve memory for more |
 | `--language-model-only` | skips the image encoder; the evaluation's four tools return text |
 | `--gpu-memory-utilization` | share of the GPU vLLM may take. What the weights leave over becomes the KV cache, the model's working memory |
@@ -166,5 +166,5 @@ Add an entry to the `case` in `scripts/llm_profiles.sh`: repo, revision, GPU fla
 | Wrong positions although the search found the right object; "no observations" in the reasoning | the final call lost the answer: check the last `create` reply against the `parse` reply in the trace, and that `--final-turn` is set |
 | A question takes many minutes | runaway thinking; `THINK_BUDGET` stops it after 8192 tokens (about 5 min on gib087) |
 | One request takes about 10 minutes and ends as `incomplete` in the trace | Qwen got stuck on a malformed tool call until the 16384-token cap (1 of 162 requests on 20 Dec). The evaluation continues by itself |
-| Answers with errors, "maximum context length" | conversation longer than 131072 tokens: raise `--max-model-len` |
+| Answers with errors, "maximum context length" | conversation longer than `--max-model-len`: raise `--max-model-len` |
 | "FP4 ... Weight-only ... Marlin" warning | expected on gib087: GPUs before Blackwell can't compute in 4-bit, so vLLM keeps the weights in 4-bit and computes in 16-bit |

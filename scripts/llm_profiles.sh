@@ -26,15 +26,16 @@ llm_profile() {
             LLM_REV=34ab1b382201436efdc9868de50921981585958b
             # The desktop uses ~1 GB of this GPU. Eager mode: vLLM's recipe for this model reports
             # out-of-memory while recording CUDA graphs on another 32 GB card.
-            gpu_args=(--gpu-memory-utilization 0.85 --enforce-eager) ;;
+            # 196608: the KV cache holds 227k tokens here; seq 6 needed more than 131072 (20 Dec 2026).
+            gpu_args=(--gpu-memory-utilization 0.85 --enforce-eager --max-model-len 196608) ;;
         fp8)        # 8-bit, 30.9 GB: Marvin mlgpu (A40, 48 GB)
             LLM_REPO=Qwen/Qwen3.8-27B-FP8
             LLM_REV=c3a462cc3d38cf351f3b26cbd763469eeb74ef81
-            gpu_args=(--gpu-memory-utilization 0.90) ;;
+            gpu_args=(--gpu-memory-utilization 0.90 --max-model-len 262144) ;;  # the model's maximum; untested
         bf16)       # original weights, 55.6 GB: Marvin sgpu (A100, 80 GB)
             LLM_REPO=Qwen/Qwen3.8-27B
             LLM_REV=37561816e66b5b9153b1b64c10968c18c1e6f4a0
-            gpu_args=(--gpu-memory-utilization 0.90) ;;
+            gpu_args=(--gpu-memory-utilization 0.90 --max-model-len 262144) ;;
         *)  echo "ERROR: unknown LLM profile '${1:-}' (have: $LLM_PROFILES)" >&2; return 1 ;;
     esac
     LLM_NAME=qwen3.8-27b-$1
@@ -59,7 +60,6 @@ llm_profile() {
         --reasoning-config "{\"reasoning_start_str\": \"<think>\", \"reasoning_end_str\": \"$stop\"}"
         --override-generation-config '{"max_new_tokens": 16384}'  # backstop for requests without a budget
         --language-model-only                           # no vision encoder: the eval's tools return text
-        --max-model-len 131072                          # prompt + thinking + answer; 65536 was too short for one question
         --max-num-seqs 4                                # DAAAM asks one question at a time
         "${gpu_args[@]}"
     )
