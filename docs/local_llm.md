@@ -135,8 +135,8 @@ Server and evaluation share one job because they need the same GPU and talk over
 | `THINK_BUDGET` | `8192` | most thinking tokens per request, then the model must answer. Without a limit, one question in the first run thought for over 12 minutes (more than 20,000 tokens) and had not finished; normal answers stay below 5,000 |
 | `SEEDS` | `0` | repeats. DAAAM uses the number only as a file label. For a local model our wrapper sends it along (`--send-seed`), because vLLM's random generator starts from 0 at every server start: without it, the first seed of every job gave the same answers. OpenAI's API gets no seed |
 | `QUESTIONS` | all | question file of a split |
-| `PARALLEL_SEEDS` | `0` | `1`: one process per seed at the same time. The server answers them together, so the whole evaluation is faster; per request it is slower, and long prompts of different seeds share the KV cache. Not tested yet |
-| `EAGER` | `1` | gib087 only. `0` lets vLLM record CUDA graphs: faster token generation, but the graphs take GPU memory away from the KV cache. Not tested yet |
+| `PARALLEL_SEEDS` | `0` | `1`: one process per seed at the same time. The server answers them together, so the whole evaluation is faster; per request it is slower, and long prompts of different seeds share the KV cache. Seq 3 split, 21 Dec 2026: 30 min instead of about 60. Text answers differ from a sequential run with the same seeds, because the server batches requests differently |
+| `EAGER` | `1` | gib087 only. `0` lets vLLM record CUDA graphs: fits (0.14 GiB, KV cache still about 230k tokens) but gains only about 2-3 %: 30.8 instead of 30.2 tokens/s (21 Dec 2026) |
 | `RUN_LABEL` | empty | appended to the results folder (`oc_navqa_<split>_<label>`), so a test doesn't mix with real results |
 | `VLLM_PORT`, `VLLM_EXTRA` | | other port; extra `vllm serve` flags |
 
