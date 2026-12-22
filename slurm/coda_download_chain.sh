@@ -22,13 +22,17 @@ cd "$(git rev-parse --show-toplevel)"
 SEQS=("$@")
 [ ${#SEQS[@]} -gt 0 ] || SEQS=(7 8 9 10 11 12 13 14 15 16 17 18 19 21 22)
 mkdir -p logs
+# The server can be slow (~0.65 MB/s on 22 Dec 2026: ~25 h for seq 7). Each job runs 8 h and
+# requeues itself up to MAX_REQUEUE times (30 -> at most ~10 days per sequence) before it fails.
+export MAX_REQUEUE=${MAX_REQUEUE:-30}
+TIME=${TIME:-08:00:00}
 
-echo "repo: $(git rev-parse --short HEAD) ($(git branch --show-current))"
+echo "repo: $(git rev-parse --short HEAD) ($(git branch --show-current)), time $TIME, max requeues $MAX_REQUEUE"
 prev=${AFTER:-}
 for s in "${SEQS[@]}"; do
     dep=()
     [ -n "$prev" ] && dep=(--dependency="afterok:$prev" --kill-on-invalid-dep=yes)
-    id=$(SEQ=$s FRAMES=all sbatch --parsable --job-name="coda-dl-$s" --time=04:00:00 \
+    id=$(SEQ=$s FRAMES=all sbatch --parsable --job-name="coda-dl-$s" --time="$TIME" \
         "${dep[@]}" slurm/coda_segment_extract.sbatch extract)
     echo "seq $s -> job $id${prev:+ (after $prev)}"
     prev=$id
