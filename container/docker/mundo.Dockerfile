@@ -31,5 +31,5 @@ RUN micromamba run -n base pip install --no-cache-dir --index-url https://downlo
 RUN micromamba run -n base pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
     torchvision==0.26.0 torch==2.11.0
 # The rest of Mundo's requirements.txt, for the reconstruction (Boxer, Pi3X, video input); omegaconf for Pi3's DINOv2.
-RUN micromamba run -n base pip install --no-cache-dir plyfile==1.1.5 einops==0.8.2 tqdm==4.70.2 dill==0.4.1 av==19.1.0 \
+RUN micromamba run -n base pip install --no-cache-dir plyfile==1.1.5 einops==0.8.2 tqdm==4.70.2 dill==0.4.1 av==18.1.1 \
     omegaconf==2.4.0
