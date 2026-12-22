@@ -11,7 +11,8 @@
 #   scripts/docker/mundo.sh boxer      Boxer code (pinned) + weights -> $WS/third_party/boxer (weights in its ckpts/)
 #   scripts/docker/mundo.sh pi3x       Pi3 code (pinned) + Pi3X weights (CC BY-NC 4.0) -> $WS/third_party/Pi3, $WS/weights/Pi3X
 #   scripts/docker/mundo.sh recreate   Mundo's reconstruction of the office from its 48 photos, Claude as the agent
-#                                      -> $WS/runs/mundo/recreate/<time>/world; CAMERAS=0: Pi3X estimates the cameras
+#                                      -> $WS/runs/mundo/recreate/<time>/world; CAMERAS=0: Pi3X estimates the cameras;
+#                                      LOOP=paper: edit/review rounds as in the paper (default: Mundo's code, 1 round)
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
 # REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
 # (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free).
@@ -103,6 +104,14 @@ case "${1:-}" in
             [ -f "$PI3X/model.safetensors" ] || { echo "ERROR: Pi3X not found: run '$0 pi3x' first"; exit 1; }
             cameras=() NAME=photos-only
         fi
+        # refinement budget: {} keeps Mundo's code defaults (1 editing session). LOOP=paper: the paper's appendix,
+        # 30 calls and 300 s per session, rounds until the reviewer accepts, a session changes nothing or 64 calls in
+        # all; 10 sessions is the most Mundo allows and the total time is raised so neither stops the loop first
+        budget='{}'
+        if [ "${LOOP:-}" = paper ]; then
+            budget='{"max_editor_sessions": 10, "max_editor_actions": 64, "max_session_actions": 30, "max_session_seconds": 300, "max_edit_seconds": 3600, "no_progress_patience": 1}'
+            NAME=$NAME-paperloop
+        fi
         require_clean_repo
         gpu_guard
         RUN=$WS/runs/mundo/recreate/$(date +%Y%m%d-%H%M%S)-$NAME
@@ -114,7 +123,8 @@ case "${1:-}" in
     "pi3x": {"source": "$PI3", "checkpoint": "$PI3X/model.safetensors"},
     "sam3": {"checkpoint": "$SAM3"},
     "boxer": {"source": "$BOXER", "checkpoint": "$BOXER/ckpts/boxernet_hw960in2x6d768-c88128f8.ckpt"},
-    "gpu": 0
+    "gpu": 0,
+    "budget": $budget
   },
   "agent": {"backend": "claude", "model": "${AGENT_MODEL:-claude-opus-5-5}", "effort": "${AGENT_EFFORT:-medium}"}
 }

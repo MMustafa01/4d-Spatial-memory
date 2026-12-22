@@ -58,6 +58,7 @@ Mundo's reconstruction (stage (a) of the paper) builds a new `scene.json` from t
 | `scripts/docker/mundo.sh pi3x` | Pi3 code (pinned a65e87e) and Pi3X weights (5.4 GB, **CC BY-NC 4.0: non-commercial only**) |
 | `scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | With the shipped cameras and depth. Output: `$WS/runs/mundo/recreate/<time>-with-cameras/world` |
 | `CAMERAS=0 scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | From the photos alone (Pi3X). Output: `...-photos-only/world` |
+| `LOOP=paper CAMERAS=0 scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | As above, with the paper's edit/review loop (rounds until the reviewer accepts, a round changes nothing, or 64 tool calls; Mundo's code default is 1 round). Output: `...-photos-only-paperloop/world` |
 | `WORLD=<run>/world OUT=<run> scripts/docker/mundo.sh viewer` | The new world in the viewer. `FREE` in `world_viewer.py` names objects of the shipped world; a re-created world may name them differently |
 
 The settings file for each run is written to `<run>/mundo_config.json` with this machine's paths. Mundo's own `configs/mundo.json` stays unchanged.
