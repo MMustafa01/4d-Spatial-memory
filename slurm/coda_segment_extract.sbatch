@@ -61,7 +61,8 @@ trap on_timeout USR1
 # Downloads run in the background + wait, so the USR1 trap fires while they run.
 fetch() { apptainer exec --bind "$WS" "$IMG" python3 "$REPO_DIR/scripts/coda_remote_extract.py" "$@" & wait $!; }
 
-INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense_global/$SEQ\.txt\$"
+# poses/dense too: sequences 8, 14 and 15 have no dense_global (the dataloader falls back to dense).
+INCL=(--include "2d_rect/cam[01]/$SEQ/" --include "poses/dense(_global)?/$SEQ\.txt\$"
       --include "timestamps/$SEQ\.txt\$" --include "calibrations/$SEQ/")
 
 case "$MODE" in
@@ -73,6 +74,8 @@ extract)
     if [ "$FRAMES" = all ]; then
         fetch --seq "$SEQ" --dest "$RAW" --workers 8 "${INCL[@]}"
         for c in cam0 cam1; do echo "$c images: $(find "$RAW" -path "*/2d_rect/$c/$SEQ/*.png" | wc -l)"; done
+        echo "timestamps: $(cat "$(find "$RAW" -path "*/timestamps/$SEQ.txt" | head -1)" | wc -l) lines"
+        echo "poses: $(find "$RAW" -path "*/poses/*/$SEQ.txt" | sed 's|.*/poses/||' | tr '\n' ' ')"
         du -sh --apparent-size "$RAW"
         echo "DONE, $(date)"; exit 0
     fi
