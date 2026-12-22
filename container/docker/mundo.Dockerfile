@@ -33,3 +33,6 @@ RUN micromamba run -n base pip install --no-cache-dir --index-url https://downlo
 # The rest of Mundo's requirements.txt, for the reconstruction (Boxer, Pi3X, video input); omegaconf for Pi3's DINOv2.
 RUN micromamba run -n base pip install --no-cache-dir plyfile==1.1.5 einops==0.8.2 tqdm==4.70.2 dill==0.4.1 av==18.1.1 \
     omegaconf==2.4.0
+# Boxer uses torch.compile, whose Triton backend builds a small C module at run time: it needs a C compiler.
+RUN micromamba install -y -n base -c conda-forge "gcc=14.*" && micromamba clean -a -y && gcc --version | head -1
+ENV CC=/opt/conda/bin/gcc
