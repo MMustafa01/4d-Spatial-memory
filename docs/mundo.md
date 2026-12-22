@@ -63,6 +63,21 @@ Mundo's reconstruction (stage (a) of the paper) builds a new `scene.json` from t
 
 The settings file for each run is written to `<run>/mundo_config.json` with this machine's paths. Mundo's own `configs/mundo.json` stays unchanged.
 
+## Physical interaction from an instruction (GPU, Claude)
+
+Stage (b) of the paper, without the video model: Claude reads the instruction and writes the actions (which objects
+move, their mass, friction and restitution, start velocities, and the fixtures they may touch); Mundo upgrades
+exactly those objects and fixtures to finer shapes and runs MuJoCo; Claude checks the result and revises it (up to 3
+executions). Runs Mundo's `examples/interact/simulation.run` through `scripts/mundo/interact.py`.
+
+| Command | What it does |
+|---|---|
+| `WORLD=<world> INSTRUCTION="..." scripts/docker/bg.sh scripts/docker/mundo.sh interact` | Output in `$WS/runs/mundo/interact/<time>`: `proxy.mp4`, `interaction.json`, `refined.json`, `free.txt`, `agent/` |
+| `REFINED=<run>/refined.json FREE=<run>/free.txt WORLD=<world> OUT=<run> scripts/docker/mundo.sh viewer` | Viewer with Claude's shapes and its mass, friction and restitution for the objects it set free |
+
+If Claude cannot make the instruction work in 3 executions, Mundo refuses the result; the last execution is written
+anyway and `interaction.json` lists its problems.
+
 ## Open the viewer from the laptop
 1. Start it on gib087: `scripts/docker/bg.sh scripts/docker/mundo.sh viewer`.
 2. On the laptop: `ssh -N -L 8080:localhost:8080 gib087`, then open `http://localhost:8080`.

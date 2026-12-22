@@ -13,11 +13,13 @@
 #   scripts/docker/mundo.sh recreate   Mundo's reconstruction of the office from its 48 photos, Claude as the agent
 #                                      -> $WS/runs/mundo/recreate/<time>/world; CAMERAS=0: Pi3X estimates the cameras;
 #                                      LOOP=paper: edit/review rounds as in the paper (default: Mundo's code, 1 round)
+#   scripts/docker/mundo.sh interact   Mundo's physical interaction for INSTRUCTION="..." in $WORLD, without the video
+#                                      model: Claude's actions, finer shapes, MuJoCo -> $WS/runs/mundo/interact/<time>
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
 # REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
-# (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free).
+# (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free). FREE=<free.txt of interact> sets its objects free.
 set -euo pipefail
-case "${1:-}" in build-gpu|sam3|shapes|boxer|pi3x|recreate) IMG=${IMG:-mundo-gpu:latest} ;; *) IMG=${IMG:-mundo-lite:latest} ;; esac
+case "${1:-}" in build-gpu|sam3|shapes|boxer|pi3x|recreate|interact) IMG=${IMG:-mundo-gpu:latest} ;; *) IMG=${IMG:-mundo-lite:latest} ;; esac
 . "$(dirname "$0")/common.sh"
 cd "$REPO_DIR"
 
@@ -35,6 +37,12 @@ mundo() {  # run in the image with Mundo importable; the repo is mounted read-on
 }
 refined=()
 [ -n "${REFINED:-}" ] && refined=(--refined "$REFINED")
+free=()
+if [ -n "${FREE:-}" ]; then
+    while read -r id mass friction restitution; do
+        [ -n "$id" ] && free+=(--free "$id" "$mass" "$friction" "$restitution")
+    done < "$FREE"
+fi
 SAM3=$WS/weights/sam3
 BOXER=$WS/third_party/boxer BOXER_COMMIT=3fd6a70594a923dbf72d6b7585a0c05ac34b7019
 PI3=$WS/third_party/Pi3 PI3_COMMIT=a65e87ee9fb84ee4fd7a15ff8d8a26d16119da99 PI3X=$WS/weights/Pi3X
@@ -142,12 +150,26 @@ CONFIG
             --trajectory "$REPO_DIR/Mundo/examples/assets/office/trajectory.json" --out "$OUT"
         ;;
     selftest)
-        mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}" "${@:2}"
+        mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}" "${free[@]}" "${@:2}"
         ;;
     viewer)
         mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --port "${PORT:-8080}" \
-            "${refined[@]}" "${@:2}"
+            "${refined[@]}" "${free[@]}" "${@:2}"
+        ;;
+    interact)
+        [ -f "$WS/secrets/claude.env" ] || { echo "ERROR: $WS/secrets/claude.env (CLAUDE_CODE_OAUTH_TOKEN=...) is missing"; exit 1; }
+        [ -f "$SAM3/config.json" ] || { echo "ERROR: SAM 3 not found in $SAM3: run '$0 sam3' first"; exit 1; }
+        [ -n "${INSTRUCTION:-}" ] || { echo 'ERROR: give INSTRUCTION="what should happen"'; exit 1; }
+        require_clean_repo
+        gpu_guard
+        RUN=$WS/runs/mundo/interact/$(date +%Y%m%d-%H%M%S)
+        mkdir -p "$RUN" "$WS/home"
+        { echo "mundo:    $(git -C Mundo rev-parse HEAD)"; echo "repo:     $(git rev-parse HEAD)"
+          echo "world:    $WORLD"; echo "instruction: $INSTRUCTION"; machine_info; } > "$RUN/provenance.txt"
+        mundo --gpu --env-file "$WS/secrets/claude.env" -- python "$REPO_DIR/scripts/mundo/interact.py" \
+            --world "$WORLD" --sam3 "$SAM3" --out "$RUN" --instruction "$INSTRUCTION"
+        echo "viewer: REFINED=$RUN/refined.json FREE=$RUN/free.txt WORLD=$WORLD OUT=$RUN $0 viewer"
         ;;
     *)
-        sed -n '2,17p' "$0"; exit 1 ;;
+        sed -n '2,20p' "$0"; exit 1 ;;
 esac
