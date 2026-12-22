@@ -8,8 +8,12 @@ Runs Mundo's examples/interact/simulation.run, as `python -m examples.interact` 
   shapes    each of those objects and fixtures is upgraded from its box to finer geometry (model_shapes)
   execute   MuJoCo runs the program; the agent sees the result and accepts it or revises the actions (3 executions)
 Then it stops: `python -m examples.interact` goes on to the video model, whose weights (~90 GB) are not on this
-machine. Mundo itself is not changed. One thing is added: the last execution is recorded, so that it is written even
-when the agent cannot make the instruction work and Mundo refuses the result.
+machine. Mundo itself is not changed. Two things are added:
+- the last execution is recorded, so that it is written even when Mundo refuses the result or fails after it;
+- --overview: a fixed camera high above the furniture instead of the one Mundo places. Mundo looks for one pose that
+  frames the whole action, and finds none when the moving objects are spread across a room (it then fails with
+  "Number of processes must be at least 1"); run() takes your own cameras, as `python -m examples.interact
+  --trajectory` does.
 
 Writes to out/:
   proxy.mp4          proxy frames, seen by the fixed camera Mundo places to watch the action
@@ -26,13 +30,29 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
+
 from mundo import FPS, frames_for
 from mundo.agents import make_agent
 from mundo.proxy.video import encode_preview
 from mundo.scene import Scene
+from mundo.trajectory.plan import look_c2w, target_K
 
 from examples.interact import camera, simulation
 from examples.interact.writer import Writer
+
+
+def overview(scene, frames, hfov=90.0):
+    """(c2w [frames, 4, 4], K): a fixed camera at 80% of the room height, 1 m behind the centre of the furniture in the
+    direction the first photo looks, looking down at that centre."""
+    boxes = [o for o in scene.proxy["objects"] if not simulation.is_structure(o)]
+    lo = np.min([np.asarray(o["translation"]) - np.asarray(o["scale"]) / 2 for o in boxes], 0)
+    hi = np.max([np.asarray(o["translation"]) + np.asarray(o["scale"]) / 2 for o in boxes], 0)
+    centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0.0])
+    ceilings = [o["translation"][2] for o in scene.proxy["objects"] if o.get("category") == "ceiling"]
+    forward = np.asarray(scene.c2w[0][:3, 2], float) * [1, 1, 0]
+    eye = centre - forward / max(np.linalg.norm(forward), 1e-6) + [0, 0, 0.8 * (min(ceilings) if ceilings else 3.0)]
+    return np.repeat(look_c2w(eye[None], (centre - eye)[None]), frames, 0), target_K(hfov)
 
 
 def main():
@@ -42,6 +62,7 @@ def main():
     p.add_argument("--out", required=True, help="output folder")
     p.add_argument("--instruction", required=True, help="what should happen, in one sentence")
     p.add_argument("--chunks", type=int, default=1, help="length: 124 frames, 90 more for each further chunk")
+    p.add_argument("--overview", action="store_true", help="fixed camera above the room, not the one Mundo places")
     p.add_argument("--model", default="claude-opus-5-5")
     p.add_argument("--effort", default="medium")
     p.add_argument("--device", default="cuda:0")
@@ -64,19 +85,26 @@ def main():
     simulation.execute = recorded
 
     agent = make_agent(out / "agent", dict(backend="claude", model=args.model, effort=args.effort))
+    cameras = overview(scene, frames) if args.overview else None
     tick, refused = time.monotonic(), None
     try:
         sim, actions, (c2w, K), record = simulation.run(
-            scene, args.instruction, Writer(agent), args.sam3, frames / FPS, None, args.device
+            scene, args.instruction, Writer(agent), args.sam3, frames / FPS, cameras, args.device
         )
-    except RuntimeError as error:
+    except Exception as error:  # refused by Mundo, or failed after an execution: keep the last execution
         if not last:
             raise
-        refused, sim, actions = str(error), last["sim"], last["actions"]
+        refused, sim, actions = f"{type(error).__name__}: {error}", last["sim"], last["actions"]
         record = dict(instruction=args.instruction)
-        movers = [m["id"] for m in sim["spec"]["moving"]]
-        others = [o["id"] for o in scene.proxy["objects"] if o["id"] not in movers and not simulation.is_structure(o)]
-        c2w, K, _ = camera.watch(scene, sim, movers, others, frames)
+        if cameras:
+            c2w, K = cameras
+        else:
+            movers = [m["id"] for m in sim["spec"]["moving"]]
+            others = [o["id"] for o in scene.proxy["objects"] if o["id"] not in movers and not simulation.is_structure(o)]
+            try:
+                c2w, K, _ = camera.watch(scene, sim, movers, others, frames)
+            except Exception:
+                c2w, K = overview(scene, frames)
     finally:
         (out / "agent_calls.json").write_text(json.dumps(agent.calls, indent=1))
 
@@ -97,7 +125,7 @@ def main():
     print(f"set free: {', '.join(m['id'] for m in moving)}", flush=True)
     print(f"finer shapes: {', '.join(sim['spec']['refined'])}", flush=True)
     if refused:
-        print(f"REFUSED by Mundo after the last execution: {refused}", flush=True)
+        print(f"NOT ACCEPTED, last execution written: {refused}", flush=True)
     print(f"{len(agent.calls)} agent calls, {time.monotonic() - tick:.0f} s -> {out}", flush=True)
 
 

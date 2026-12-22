@@ -15,6 +15,7 @@
 #                                      LOOP=paper: edit/review rounds as in the paper (default: Mundo's code, 1 round)
 #   scripts/docker/mundo.sh interact   Mundo's physical interaction for INSTRUCTION="..." in $WORLD, without the video
 #                                      model: Claude's actions, finer shapes, MuJoCo -> $WS/runs/mundo/interact/<time>
+#                                      OVERVIEW=1: fixed camera above the room (for actions spread across it)
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
 # REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
 # (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free). FREE=<free.txt of interact> sets its objects free.
@@ -167,9 +168,9 @@ CONFIG
         { echo "mundo:    $(git -C Mundo rev-parse HEAD)"; echo "repo:     $(git rev-parse HEAD)"
           echo "world:    $WORLD"; echo "instruction: $INSTRUCTION"; machine_info; } > "$RUN/provenance.txt"
         mundo --gpu --env-file "$WS/secrets/claude.env" -- python "$REPO_DIR/scripts/mundo/interact.py" \
-            --world "$WORLD" --sam3 "$SAM3" --out "$RUN" --instruction "$INSTRUCTION"
+            --world "$WORLD" --sam3 "$SAM3" --out "$RUN" --instruction "$INSTRUCTION" ${OVERVIEW:+--overview}
         echo "viewer: REFINED=$RUN/refined.json FREE=$RUN/free.txt WORLD=$WORLD OUT=$RUN $0 viewer"
         ;;
     *)
-        sed -n '2,20p' "$0"; exit 1 ;;
+        sed -n '2,21p' "$0"; exit 1 ;;
 esac
