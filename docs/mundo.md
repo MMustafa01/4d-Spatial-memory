@@ -44,6 +44,24 @@ Mundo's Shapes step (`Mundo/examples/interact/simulation.py`, `model_shapes`) re
 
 It uses the Claude quota of the token in `claude.env`: a few calls with pictures per object.
 
+## Re-creating the office from its photos (GPU, Claude)
+Mundo's reconstruction (stage (a) of the paper) builds a new `scene.json` from the 48 photos in `Mundo/examples/assets/office/world/images`:
+1. Pi3X estimates cameras and depth, or the shipped `views.npz` supplies them.
+2. Boxer proposes 3D boxes and SAM 3 outlines.
+3. Claude plans the categories, then composes and refines the scene.
+
+`scripts/mundo/recreate.py` runs Mundo's own stages and keeps the working folder `run/`, which Mundo removes on success. It holds the agent's prompts and answers, the proposals and the stage times.
+
+| Command | What it does |
+|---|---|
+| `scripts/docker/mundo.sh boxer` | Boxer code (pinned 3fd6a70) in `$WS/third_party/boxer` and its weights (1.2 GB) in its `ckpts/` |
+| `scripts/docker/mundo.sh pi3x` | Pi3 code (pinned a65e87e) and Pi3X weights (5.4 GB, **CC BY-NC 4.0: non-commercial only**) |
+| `scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | With the shipped cameras and depth. Output: `$WS/runs/mundo/recreate/<time>-with-cameras/world` |
+| `CAMERAS=0 scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | From the photos alone (Pi3X). Output: `...-photos-only/world` |
+| `WORLD=<run>/world OUT=<run> scripts/docker/mundo.sh viewer` | The new world in the viewer. `FREE` in `world_viewer.py` names objects of the shipped world; a re-created world may name them differently |
+
+The settings file for each run is written to `<run>/mundo_config.json` with this machine's paths. Mundo's own `configs/mundo.json` stays unchanged.
+
 ## Open the viewer from the laptop
 1. Start it on gib087: `scripts/docker/bg.sh scripts/docker/mundo.sh viewer`.
 2. On the laptop: `ssh -N -L 8080:localhost:8080 gib087`, then open `http://localhost:8080`.

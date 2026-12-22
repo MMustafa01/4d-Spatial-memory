@@ -8,10 +8,15 @@
 #   scripts/docker/mundo.sh sam3       download SAM 3 (gated: needs $WS/secrets/hf.env) -> $WS/weights/sam3
 #   scripts/docker/mundo.sh shapes     finer shapes (Mundo's Shapes step, Claude + SAM 3, GPU) for $SHAPE_OBJECTS
 #                                      -> $WS/runs/mundo/shapes/<time>/refined.json
+#   scripts/docker/mundo.sh boxer      Boxer code (pinned) + weights -> $WS/third_party/boxer (weights in its ckpts/)
+#   scripts/docker/mundo.sh pi3x       Pi3 code (pinned) + Pi3X weights (CC BY-NC 4.0) -> $WS/third_party/Pi3, $WS/weights/Pi3X
+#   scripts/docker/mundo.sh recreate   Mundo's reconstruction of the office from its 48 photos, Claude as the agent
+#                                      -> $WS/runs/mundo/recreate/<time>/world; CAMERAS=0: Pi3X estimates the cameras
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
-# REFINED=<refined.json> makes selftest and viewer use those finer shapes.
+# REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
+# (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free).
 set -euo pipefail
-case "${1:-}" in build-gpu|sam3|shapes) IMG=${IMG:-mundo-gpu:latest} ;; *) IMG=${IMG:-mundo-lite:latest} ;; esac
+case "${1:-}" in build-gpu|sam3|shapes|boxer|pi3x|recreate) IMG=${IMG:-mundo-gpu:latest} ;; *) IMG=${IMG:-mundo-lite:latest} ;; esac
 . "$(dirname "$0")/common.sh"
 cd "$REPO_DIR"
 
@@ -30,6 +35,13 @@ mundo() {  # run in the image with Mundo importable; the repo is mounted read-on
 refined=()
 [ -n "${REFINED:-}" ] && refined=(--refined "$REFINED")
 SAM3=$WS/weights/sam3
+BOXER=$WS/third_party/boxer BOXER_COMMIT=3fd6a70594a923dbf72d6b7585a0c05ac34b7019
+PI3=$WS/third_party/Pi3 PI3_COMMIT=a65e87ee9fb84ee4fd7a15ff8d8a26d16119da99 PI3X=$WS/weights/Pi3X
+clone_pinned() {  # url folder commit
+    [ -d "$2/.git" ] || git clone -q "$1" "$2"
+    git -C "$2" checkout -q "$3"
+    echo "$2 at $(git -C "$2" rev-parse --short HEAD)"
+}
 # id, SAM 3 noun, role (free: it moves; fixed: things bump into it); one object per line
 SHAPE_OBJECTS=${SHAPE_OBJECTS:-"monitor_central|computer monitor|free
 desk_left|desk|fixed
@@ -69,17 +81,63 @@ case "${1:-}" in
             --world "$WORLD" --out "$RUN" --sam3 "$SAM3" "${args[@]}"
         echo "viewer with these shapes: REFINED=$RUN/refined.json $0 viewer"
         ;;
+    boxer)
+        clone_pinned https://github.com/facebookresearch/boxer "$BOXER" "$BOXER_COMMIT"
+        # Boxer reads OWLv2 from <source>/ckpts and Mundo points DINOv3 beside the checkpoint: one folder for all three
+        mundo -- hf download facebook/boxer boxernet_hw960in2x6d768-c88128f8.ckpt \
+            dinov3_vits16plus_pretrain_lvd1689m-4057cbaa.pth owlv2-base-patch16-ensemble.pt --local-dir "$BOXER/ckpts"
+        du -sh "$BOXER/ckpts"
+        ;;
+    pi3x)
+        clone_pinned https://github.com/yyfz/Pi3 "$PI3" "$PI3_COMMIT"
+        mkdir -p "$PI3X"
+        mundo -- hf download yyfz233/Pi3X --local-dir "$PI3X"
+        du -sh "$PI3X"
+        ;;
+    recreate)
+        [ -f "$WS/secrets/claude.env" ] || { echo "ERROR: $WS/secrets/claude.env (CLAUDE_CODE_OAUTH_TOKEN=...) is missing"; exit 1; }
+        [ -f "$SAM3/config.json" ] || { echo "ERROR: SAM 3 not found in $SAM3: run '$0 sam3' first"; exit 1; }
+        [ -f "$BOXER/ckpts/owlv2-base-patch16-ensemble.pt" ] || { echo "ERROR: Boxer not found: run '$0 boxer' first"; exit 1; }
+        cameras=(--cameras "$WORLD/views.npz") NAME=with-cameras
+        if [ "${CAMERAS:-1}" = 0 ]; then
+            [ -f "$PI3X/model.safetensors" ] || { echo "ERROR: Pi3X not found: run '$0 pi3x' first"; exit 1; }
+            cameras=() NAME=photos-only
+        fi
+        require_clean_repo
+        gpu_guard
+        RUN=$WS/runs/mundo/recreate/$(date +%Y%m%d-%H%M%S)-$NAME
+        mkdir -p "$RUN" "$WS/home"
+        # Mundo's settings file with this machine's paths (Mundo's own configs/mundo.json is left as it is)
+        cat > "$RUN/mundo_config.json" <<CONFIG
+{
+  "reconstruction": {
+    "pi3x": {"source": "$PI3", "checkpoint": "$PI3X/model.safetensors"},
+    "sam3": {"checkpoint": "$SAM3"},
+    "boxer": {"source": "$BOXER", "checkpoint": "$BOXER/ckpts/boxernet_hw960in2x6d768-c88128f8.ckpt"},
+    "gpu": 0
+  },
+  "agent": {"backend": "claude", "model": "${AGENT_MODEL:-claude-opus-5-5}", "effort": "${AGENT_EFFORT:-medium}"}
+}
+CONFIG
+        { echo "mundo:    $(git -C Mundo rev-parse HEAD)"; echo "repo:     $(git rev-parse HEAD)"
+          echo "boxer:    $(git -C "$BOXER" rev-parse HEAD)"
+          [ -d "$PI3/.git" ] && echo "pi3:      $(git -C "$PI3" rev-parse HEAD)"
+          echo "world:    $WORLD"; machine_info; } > "$RUN/provenance.txt"
+        mundo --gpu --env-file "$WS/secrets/claude.env" -- python "$REPO_DIR/scripts/mundo/recreate.py" \
+            --images "$WORLD/images" "${cameras[@]}" --config "$RUN/mundo_config.json" --out "$RUN"
+        echo "viewer with the new world: WORLD=$RUN/world OUT=$RUN $0 viewer"
+        ;;
     preview)
         mundo python -m mundo preview --world "$WORLD" \
             --trajectory "$REPO_DIR/Mundo/examples/assets/office/trajectory.json" --out "$OUT"
         ;;
     selftest)
-        mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}"
+        mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}" "${@:2}"
         ;;
     viewer)
         mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --port "${PORT:-8080}" \
-            "${refined[@]}"
+            "${refined[@]}" "${@:2}"
         ;;
     *)
-        sed -n '2,12p' "$0"; exit 1 ;;
+        sed -n '2,17p' "$0"; exit 1 ;;
 esac

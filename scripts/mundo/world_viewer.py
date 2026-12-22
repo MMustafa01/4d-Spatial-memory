@@ -4,7 +4,8 @@
   python scripts/mundo/world_viewer.py --world ... --out <folder> --selftest                       # no browser
   ... --refined <shapes out>/refined.json      finer shapes from scripts/mundo/shapes.py instead of boxes
 
-Only the objects in FREE move (central monitor, both bins); everything else stays fixed, as in Mundo's own
+Only the free objects move (default FREE: central monitor, both bins; --free picks others, e.g. in a re-created world
+whose objects have other ids); everything else stays fixed, as in Mundo's own
 simulation (mundo/simulate/dynamics.py). Their mass, friction and restitution are estimates: the monitor's are the
 values in Fig. 2 of the paper, the bins' follow the guide values in examples/interact/simulation.py.
 
@@ -46,20 +47,26 @@ HFOV = 70.0  # degrees, Mundo's default
 
 
 class World:
-    """The proxy world in MuJoCo with the FREE objects set free. All access goes through `lock`."""
+    """The proxy world in MuJoCo with the `free` objects {id: (mass, friction, restitution)} set free (default FREE).
+    All access goes through `lock`."""
 
-    def __init__(self, scene, refined=None):
+    def __init__(self, scene, refined=None, free=None):
         import mujoco
 
+        self.free = dict(free or FREE)
+        known = {o["id"] for o in scene.proxy["objects"]}
+        unknown = sorted(set(self.free) - known)
+        if unknown:
+            raise SystemExit(f"not in this world: {unknown}; its objects: {sorted(known)}")
         self.mj, self.scene, self.lock = mujoco, scene, threading.RLock()
         self.spec = dict(
-            moving=[dict(id=i, mass=m, friction=f, restitution=e) for i, (m, f, e) in FREE.items()],
+            moving=[dict(id=i, mass=m, friction=f, restitution=e) for i, (m, f, e) in self.free.items()],
             gravity=[0.0, 0.0, -9.81],
             refined=refined or {},  # {id: {'parts': [...]}}: Mundo's compile_model draws and collides these parts
         )
         self.model, mapping, self.edited = dynamics.compile_model(scene.proxy, self.spec)
         self.data = mujoco.MjData(self.model)
-        self.bodies = {i: mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, mapping["objects"][i]) for i in FREE}
+        self.bodies = {i: mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, mapping["objects"][i]) for i in self.free}
         # start as Mundo's simulate() does: out of the reconstructed overlaps, then down onto the support
         mujoco.mj_forward(self.model, self.data)
         dynamics.depenetrate(self.model, self.data, set(self.bodies.values()))
@@ -141,7 +148,7 @@ def save_clip(world, clip, out, workers=None):
     c2w = np.repeat(clip["c2w"][None], len(clip["poses"]), 0)
     frames, _ = dynamics.render(world.edited, clip["poses"], c2w, clip["K"], workers=workers)
     encode_preview(frames, out / "proxy.mp4")
-    ids = list(FREE)
+    ids = list(world.free)
     np.savez(
         out / "motion.npz",
         c2w=c2w,
@@ -172,15 +179,15 @@ def serve(world, out, host, port):
         color = tuple(int(round(255 * c)) for c in category_color(part.category))
         name = f"/world/{part.object_id}/{part.part_id}"
         vertices, faces = np.asarray(part.vertices, float), np.asarray(part.faces, np.int32)
-        if part.object_id in FREE:  # in the body frame, so its pose can follow the simulation
+        if part.object_id in world.free:  # in the body frame, so its pose can follow the simulation
             R, t = rotation_matrix(obj["rotation"]), np.asarray(obj["translation"], float)
             vertices = (vertices - t) @ R
         handle = server.scene.add_mesh_simple(name, vertices, faces, color=color, flat_shading=True)
-        if part.object_id in FREE:
+        if part.object_id in world.free:
             handles.setdefault(part.object_id, []).append(handle)
 
         def clicked(event, oid=part.object_id):
-            if oid not in FREE:
+            if oid not in world.free:
                 status.value = f"{oid} is fixed in this version"
                 return
             point = world.push(oid, event.ray_origin, event.ray_direction, strength.value)
@@ -255,7 +262,8 @@ def selftest(world, out, workers):
         if not ok:
             failures.append(text)
 
-    check(world.model.njnt == len(FREE), f"only the {len(FREE)} free objects can move ({world.model.njnt} joints)")
+    n = len(world.free)
+    check(world.model.njnt == n, f"only the {n} free objects can move ({world.model.njnt} joints)")
     tick = time.perf_counter()
     start = {i: (world.data.xpos[b].copy(), world.data.xmat[b].reshape(3, 3)[:, 2].copy()) for i, b in world.bodies.items()}
     world.step(hz)  # 1 s
@@ -266,17 +274,24 @@ def selftest(world, out, workers):
         drift = float(np.linalg.norm(world.data.xpos[b] - start[i][0]))
         tilt = float(np.degrees(np.arccos(np.clip(world.data.xmat[b].reshape(3, 3)[:, 2] @ start[i][1], -1, 1))))
         print(f"{'note ' if drift < 0.02 and tilt < 5 else 'WARN '} untouched for 1 s, {i} moved {drift:.2f} m and tilted {tilt:.0f}°", flush=True)
-    b = world.bodies["monitor_central"]
+    pushed = next(iter(world.free))  # the first free object (the central monitor by default)
+    b = world.bodies[pushed]
     before = world.data.xpos[b].copy()
-    camera = before + np.array([0.0, 1.5, 0.3])  # in front of the monitor, pushing along -y
+    # push it horizontally toward where it has the most free room, watched from the other side
+    room = {}
+    for d in ([1.0, 0, 0], [-1.0, 0, 0], [0, 1.0, 0], [0, -1.0, 0]):
+        dist = world.mj.mj_ray(world.model, world.data, before, np.array(d), None, 1, b, np.zeros(1, np.int32))
+        room[tuple(d)] = dist if dist >= 0 else np.inf
+    direction = np.array(max(room, key=room.get))
+    camera = before - 1.5 * direction + np.array([0.0, 0.0, 0.3])
     c2w = look_c2w(camera[None], (before - camera)[None])[0]
     world.start_recording(c2w, target_K(HFOV))
-    world.push("monitor_central", camera, before - camera, 8.0)
+    world.push(pushed, camera, before - camera, 8.0)
     sim_seconds = CHUNK / FPS + 0.1
     world.step(int(sim_seconds * hz))
     wall = time.perf_counter() - tick
     moved = float(np.linalg.norm(world.data.xpos[b] - before))
-    check(moved > 0.05, f"pushed monitor moved {moved:.2f} m")
+    check(moved > 0.05, f"pushed {pushed} moved {moved:.2f} m")
     lowest = min(float(world.data.xpos[bb][2]) for bb in world.bodies.values())
     check(lowest > -0.05, f"nothing fell through the floor (lowest centre {lowest:.2f} m)")
     rt = (1 + sim_seconds) / wall
@@ -302,9 +317,17 @@ def main():
     p.add_argument("--selftest", action="store_true", help="run the checks without a browser and exit")
     p.add_argument("--workers", type=int, help="processes that draw proxy frames (default: Mundo's)")
     p.add_argument("--refined", help="refined.json of scripts/mundo/shapes.py: those objects get their finer shapes")
+    p.add_argument(
+        "--free",
+        nargs=4,
+        action="append",
+        metavar=("ID", "MASS", "FRICTION", "RESTITUTION"),
+        help="an object that moves (kg, friction, bounciness 0-1); repeat for more; default: " + ", ".join(FREE),
+    )
     args = p.parse_args()
     refined = json.loads(Path(args.refined).read_text()) if args.refined else None
-    world, out = World(Scene.load(args.world), refined), Path(args.out)
+    free = {i: (float(m), float(f), float(e)) for i, m, f, e in args.free} if args.free else None
+    world, out = World(Scene.load(args.world), refined, free), Path(args.out)
     if args.selftest:
         raise SystemExit(selftest(world, out, args.workers))
     serve(world, out, args.host, args.port)
