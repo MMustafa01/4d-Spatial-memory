@@ -32,6 +32,8 @@
 # Queues raised as in DAAAM RUNNING.md:  QUEUE_FIX=1 PLAY_RATE=0.5 sbatch slurm/reference_run.sbatch 0
 # Segment folder (CODA_ROOT, BAG_DIR as in build_bag.sbatch; RUN_TAG names the run dir):
 #   RUN_TAG=_seg9400-11799 QUEUE_FIX=1 PLAY_RATE=<rate> sbatch --time=01:00:00 slurm/reference_run.sbatch 3
+# Some frames of a whole-sequence bag (A-B, both included):
+#   PLAY_FRAMES=9400-11799 QUEUE_FIX=1 CODA_ROOT=<whole sequence> sbatch --time=01:00:00 slurm/reference_run.sbatch 3
 # (1:30 h covers 0.5x on seq 0: ~27 min playback; at lower rates raise --time.)
 
 set -euo pipefail
@@ -50,6 +52,9 @@ CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}   # override: a
 CK=$WS/checkpoints
 PLAY_RATE=${PLAY_RATE:-1}
 RATE_TAG=; [ "$PLAY_RATE" = "1" ] || RATE_TAG=_rate${PLAY_RATE}
+PLAY_FRAMES=${PLAY_FRAMES:-}
+FRAME_TAG=; [ -z "$PLAY_FRAMES" ] || FRAME_TAG=_frames$PLAY_FRAMES
+[[ "$PLAY_FRAMES" =~ ^([0-9]+-[0-9]+)?$ ]] || { echo "ERROR: PLAY_FRAMES=$PLAY_FRAMES (use A-B, e.g. 9400-11799)"; exit 1; }
 # QUEUE_FIX=1: bind dev/overrides/ over the image's copies to raise the input queues as DAAAM
 # RUNNING.md describes (public DAAAM-ROS b809646 keeps 10): DAAAM subscribers + synchroniser 100,
 # Hydra receiver 200. Config/queue sizes only, no change to DAAAM's logic. See overrides/README.md.
@@ -60,7 +65,7 @@ if [ "$QUEUE_FIX" = "1" ]; then
     EXTRA_BINDS=(--bind "$REPO_DIR/overrides/daaam_node.py:/opt/ros2_ws/src/daaam_ros/src/daaam_ros/nodes/daaam_node.py"
                  --bind "$REPO_DIR/overrides/coda_dataset_input_config.yaml:/opt/ros2_ws/src/daaam_ros/config/hydra_ros_config/coda_dataset_input_config.yaml")
 fi
-RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}${RATE_TAG}${Q_TAG}_${SLURM_JOB_ID}
+RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}${FRAME_TAG}${RATE_TAG}${Q_TAG}_${SLURM_JOB_ID}
 BAG_DIR=${BAG_DIR:-$WS/data/coda/bags/coda_${SEQ}_with_depth}
 
 # Inputs must exist before we hold a GPU for hours.
@@ -71,7 +76,7 @@ done
 
 mkdir -p "$RUN_DIR"/{output,hydra,logs,provenance}
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache   # as in build_bag.sbatch
-export RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE RECORD_OUTPUTS=${RECORD_OUTPUTS:-0}
+export RUN_DIR BAG_DIR CODA_ROOT SEQ PLAY_RATE PLAY_FRAMES RECORD_OUTPUTS=${RECORD_OUTPUTS:-0}
 export ROS_LOG_DIR=$RUN_DIR/logs/ros
 # GPU nodes are shared: own DDS domain per job (the image also limits discovery to localhost).
 export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))
@@ -79,7 +84,7 @@ export ROS_DOMAIN_ID=$(( SLURM_JOB_ID % 100 + 1 ))
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG"
 echo "run dir  : $RUN_DIR"
-echo "sequence : $SEQ, playback ${PLAY_RATE}x, queue fix ${QUEUE_FIX}, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
+echo "sequence : $SEQ, frames ${PLAY_FRAMES:-all}, playback ${PLAY_RATE}x, queue fix ${QUEUE_FIX}, ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 
 # --- Provenance ---

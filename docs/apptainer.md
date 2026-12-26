@@ -80,6 +80,7 @@ RUN_TAG=_seg9400-11799 QUEUE_FIX=1 sbatch --time=01:00:00 --dependency=afterok:$
 | Knob | Default | Meaning |
 |---|---|---|
 | `PLAY_RATE` | 1 | Bag playback rate. Splits are run at 1× (real time). |
+| `PLAY_FRAMES` | all | `A-B` plays only these CODa frames (both included) of a whole-sequence bag. Times stay the original ones. |
 | `QUEUE_FIX` | 0 | 1 = DAAAM input queues 100, Hydra 200 (`overrides/`, as DAAAM RUNNING.md describes). Use 1. |
 | `RUN_TAG` | empty | Part of the run folder name, e.g. `_seg9400-11799`. |
 | `RECORD_OUTPUTS` | 0 | 1 records the output topics. It can reach hundreds of GB; keep it at 0. |

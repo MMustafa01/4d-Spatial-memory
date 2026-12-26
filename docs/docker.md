@@ -121,9 +121,25 @@ CODA_ROOT=$WS/data/coda/segments/seq3_9400_11799 \
 BAG_DIR=$WS/data/coda/bags/coda_3_seg9400-11799_with_depth \
     scripts/docker/bg.sh scripts/docker/run.sh 3
 ```
-- The knobs are the same as on Marvin: `PLAY_RATE` (default 1; splits run at 1×), `QUEUE_FIX` (use 1), `RUN_TAG`, and `RECORD_OUTPUTS` (keep it at 0).
+- The knobs are the same as on Marvin: `PLAY_RATE` (default 1; splits run at 1×), `PLAY_FRAMES` (below), `QUEUE_FIX` (use 1), `RUN_TAG`, and `RECORD_OUTPUTS` (keep it at 0).
 - The run folder is `$WS/runs/<date>_seq<N><tag>_q100_<host>-<time>/`, with the same layout as on Marvin (see [apptainer.md](apptainer.md#6-run)), plus `provenance/machine.txt`.
 - Stop a run: `tmux kill-session -t <name>`, or `docker stop daaam-run-<id>`.
+
+### Some frames of a whole sequence
+```bash
+PLAY_FRAMES=9400-11799 QUEUE_FIX=1 CODA_ROOT=<whole sequence> scripts/docker/bg.sh scripts/docker/run.sh 3
+```
+Plays CODa frames 9400 to 11799 (both included) of the whole-sequence bag; no split folder or split bag is needed. Times stay the original ones, so the question files of the splits still fit. The run folder gets `_frames9400-11799` in its name and the range in `provenance/play_range.json`. The run stops at the start if the bag's frame numbers don't match CODa's timestamps.
+
+### EGG
+```bash
+scripts/docker/bg.sh scripts/docker/download_egg.sh            # 36 GB, once
+scripts/docker/bg.sh scripts/docker/build_egg_bag.sh           # ~33 GB, once, no GPU
+DATASET=egg QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/run.sh
+```
+- Settings: [launch/egg_daaam_hydra.launch.yaml](../launch/egg_daaam_hydra.launch.yaml), a copy of DAAAM's indoor (HM3D) launch file without the viewers. Changed values are marked `EGG:`.
+- `PLAY_FRAMES=A-B` works too. Frame N is data row N of `time_map.csv` in the bag folder, counted from 0; that file also gives the recording and the real time of each frame.
+- The run folder is `$WS/runs/<date>_egg<tag>_q100_<host>-<time>/`.
 
 ## 7. Evaluate
 ```bash

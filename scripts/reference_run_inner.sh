@@ -2,6 +2,7 @@
 # Runs INSIDE the DAAAM image; started by slurm/reference_run.sbatch, which sets:
 #   RUN_DIR, BAG_DIR, CODA_ROOT, SEQ, RECORD_OUTPUTS, ROS_DOMAIN_ID, ROS_LOG_DIR, PLAY_RATE
 # or by slurm/build_bag.sbatch with BAG_ONLY=1 (step 1 only, no GPU).
+# Optional: PLAY_FRAMES=A-B plays only these frames of the bag; DATASET=egg runs EGG instead of CODa.
 # Follows DAAAM RUNNING.md §3-4 without changing DAAAM:
 #   1. build the CODa bag with the dataloader (once per sequence)
 #   2. ros2 launch daaam_ros coda_daaam_hydra.launch.yaml
@@ -15,6 +16,21 @@ echo "/tf_static: {depth: 1, durability: transient_local}" > "$TF_OVR"
 export ROS_STATIC_TRANSFORM_BROADCASTER_QOS_OVERRIDES=$TF_OVR
 
 ts() { date +%H:%M:%S; }
+
+# --- Dataset: launch file and input topics ---
+HERE=$(cd "$(dirname "$0")" && pwd)   # dev/scripts
+DATASET=${DATASET:-coda}
+case "$DATASET" in
+coda)
+    LAUNCH=(daaam_ros coda_daaam_hydra.launch.yaml scene:="coda_sequence_$SEQ")
+    RGB_TOPIC=/cam0/rgb_image; INFO_TOPIC=/cam0/camera_info; INPUT_NAMES='cam0|cam1' ;;
+egg)
+    LAUNCH=("${HERE%/*}/launch/egg_daaam_hydra.launch.yaml")
+    RGB_TOPIC=/forward/color/image_raw; INFO_TOPIC=/forward/camera_info; INPUT_NAMES=forward
+    [ -f "$BAG_DIR/metadata.yaml" ] || { echo "ERROR: no bag in $BAG_DIR (scripts/docker/build_egg_bag.sh)"; exit 1; } ;;
+*)
+    echo "ERROR: DATASET=$DATASET (coda or egg)"; exit 1 ;;
+esac
 
 # --- 1. Bag (RUNNING.md §3) ---
 if [ ! -f "$BAG_DIR/metadata.yaml" ]; then
@@ -73,10 +89,31 @@ else
 fi
 trap 'rm -rf "$LOCAL_BAG"' EXIT
 
+# --- 1c. Frames to play (scripts/bag_range.py) ---
+# Without PLAY_FRAMES a CODa bag is played as before; for EGG the whole bag's frame count is recorded.
+PLAY_ARGS=()
+if [ -n "${PLAY_FRAMES:-}" ] || [ "$DATASET" != coda ]; then
+    FIND=(--topic "$RGB_TOPIC" --out "$RUN_DIR/provenance/play_range.json")
+    if [ -n "${PLAY_FRAMES:-}" ]; then FIND+=(--frames "$PLAY_FRAMES"); fi
+    if [ "$DATASET" = coda ]; then FIND+=(--timestamps "$CODA_ROOT/timestamps/$SEQ.txt"); fi
+    RANGE=$(python3 "$HERE/bag_range.py" find "$PLAY_BAG" "${FIND[@]}")
+    # --delay: otherwise the first image can go out before DAAAM is connected to the player.
+    # --wait-for-all-acked: otherwise the player can exit before the last image is delivered.
+    PLAY_ARGS=(--delay 5 --start-offset "${RANGE% *}" --playback-until-nsec "${RANGE#* }" --wait-for-all-acked 5000)
+    echo "[$(ts)] frames to play: $(tr -d '\n' < "$RUN_DIR/provenance/play_range.json")"
+fi
+TFS_PID=
+if [ -n "${PLAY_FRAMES:-}" ]; then
+    python3 -u "$HERE/bag_range.py" tf-static "$PLAY_BAG" > "$RUN_DIR/logs/tf_static.log" 2>&1 &
+    TFS_PID=$!
+    trap 'kill "$TFS_PID" 2>/dev/null || true; rm -rf "$LOCAL_BAG"' EXIT
+    for i in $(seq 1 30); do grep -q "^ready" "$RUN_DIR/logs/tf_static.log" && break; sleep 1; done
+    grep "^ready" "$RUN_DIR/logs/tf_static.log" || { echo "ERROR: /tf_static not published"; cat "$RUN_DIR/logs/tf_static.log"; exit 1; }
+fi
+
 # --- 2. Launch DAAAM + Hydra (RUNNING.md §4, terminal 1) ---
 echo "[$(ts)] launching DAAAM"
-ros2 launch daaam_ros coda_daaam_hydra.launch.yaml \
-    scene:="coda_sequence_$SEQ" log_path:="$RUN_DIR/hydra" \
+ros2 launch "${LAUNCH[@]}" log_path:="$RUN_DIR/hydra" \
     > "$RUN_DIR/logs/launch.log" 2>&1 &
 LAUNCH_PID=$!
 # On any early exit (error, set -e), stop the launch so it doesn't keep the container alive
@@ -85,6 +122,7 @@ LAUNCH_PID=$!
 stop_launch() {
     if [ -n "${REC_PID:-}" ]; then kill -TERM "$REC_PID" 2>/dev/null || true; fi
     if [ -n "${LAG_PID:-}" ]; then kill -INT "$LAG_PID" 2>/dev/null || true; fi
+    if [ -n "$TFS_PID" ]; then kill "$TFS_PID" 2>/dev/null || true; fi
     kill -0 $LAUNCH_PID 2>/dev/null || return 0
     echo "[$(ts)] stopping launch"
     kill -INT $LAUNCH_PID 2>/dev/null; sleep 20
@@ -94,16 +132,16 @@ trap 'stop_launch; rm -rf "$LOCAL_BAG"' EXIT
 
 # --- 3. Wait until DAAAM is ready ---
 # daaam_node creates its image subscriber only after loading all models. Hydra does NOT
-# subscribe to the images yet: it first waits for one /cam0/camera_info message
+# subscribe to the images yet: it first waits for one camera_info message
 # (hydra_ros ros_sensors.cpp, getSingleMessage) and only then builds its image subscribers,
 # so it can't be ready before the bag plays (8 Dec: waiting for 2 image subscribers deadlocked).
-# Ready = daaam_node on /cam0/rgb_image (>=1) and hydra waiting on /cam0/camera_info (>=1).
+# Ready = daaam_node on the colour image (>=1) and hydra waiting on camera_info (>=1).
 # Models are normally already downloaded by build_bag.sbatch; the 30 min limit covers a
 # download here if that step failed.
 sub_count() { ros2 topic info --no-daemon "$1" 2>/dev/null | sed -n 's/Subscription count: //p' || true; }
 for i in $(seq 1 180); do
     kill -0 $LAUNCH_PID 2>/dev/null || { echo "ERROR: launch exited during start-up, see logs/launch.log"; tail -40 "$RUN_DIR/logs/launch.log"; exit 1; }
-    n_rgb=$(sub_count /cam0/rgb_image); n_info=$(sub_count /cam0/camera_info)
+    n_rgb=$(sub_count $RGB_TOPIC); n_info=$(sub_count $INFO_TOPIC)
     [ "${n_rgb:-0}" -ge 1 ] && [ "${n_info:-0}" -ge 1 ] && break
     [ $((i % 30)) -eq 0 ] && echo "[$(ts)] waiting: rgb_image subscribers ${n_rgb:-0}, camera_info subscribers ${n_info:-0}"
     sleep 10
@@ -117,7 +155,7 @@ sleep 30
 REC_PID=
 if [ "${RECORD_OUTPUTS:-0}" = "1" ]; then
     ros2 bag record -a --use-sim-time -o "$RUN_DIR/outputs_bag" \
-        --exclude-regex '^/(cam0|cam1|segmentation)/.*' \
+        --exclude-regex "^/($INPUT_NAMES|segmentation)/.*" \
         > "$RUN_DIR/logs/record.log" 2>&1 &
     REC_PID=$!
     sleep 5
@@ -135,7 +173,7 @@ LAG_PID=$!
 # 0.5x tests whether Hydra's gaps come from DAAAM falling behind the camera (report seq0, Hydra section).
 echo "[$(ts)] playing bag at ${PLAY_RATE:-1}x"
 PLAY_START=$(date +%s)
-ros2 bag play "$PLAY_BAG" --clock --rate "${PLAY_RATE:-1}" --qos-profile-overrides-path "$TF_OVR" \
+ros2 bag play "$PLAY_BAG" --clock --rate "${PLAY_RATE:-1}" --qos-profile-overrides-path "$TF_OVR" "${PLAY_ARGS[@]}" \
     > "$RUN_DIR/logs/play.log" 2>&1
 echo "[$(ts)] bag finished after $(( $(date +%s) - PLAY_START )) s"
 

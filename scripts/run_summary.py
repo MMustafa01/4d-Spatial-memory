@@ -6,7 +6,8 @@
 Reads what reference_run.sbatch / scripts/docker/run.sh leave behind (standard library only):
   frames      DAAAM: `process_frame` count in performance_statistics.csv
               Hydra: rows of Hydra's active_window_all timing CSV (one per integrated frame)
-              input: images in <CODA_ROOT>/2d_rect/cam0/<seq> (provenance/data_paths.txt)
+              input: frames played (provenance/play_range.json: PLAY_FRAMES and EGG runs), otherwise
+              images in <CODA_ROOT>/2d_rect/cam0/<seq> (provenance/data_paths.txt)
   lag         output/label_lag.csv: label arrival (sim time) minus camera stamp
   per stage   mean / p95 ms of the main operations in performance_statistics.csv
   GPU         gpu.csv: mean utilisation and peak memory while the GPU was in use (>0 MiB)
@@ -51,6 +52,9 @@ def hydra_frames(run):
 
 
 def input_frames(run):
+    played = run / "provenance" / "play_range.json"
+    if played.exists():
+        return json.loads(played.read_text())["frames"]
     paths = run / "provenance" / "data_paths.txt"
     seq = re.search(r"_seq(\d+)", run.name)
     if not paths.exists() or not seq:
