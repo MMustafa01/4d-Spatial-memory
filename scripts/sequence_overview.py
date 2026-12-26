@@ -97,6 +97,8 @@ def read_small(args):
     img = cv2.imread(str(path), cv2.IMREAD_REDUCED_COLOR_2)   # decodes at half size: faster
     if img is None:
         return None
+    if img.shape[1] < width:                               # small originals (EGG): no enlarging
+        img = cv2.imread(str(path), cv2.IMREAD_COLOR)
     h = int(round(img.shape[0] * width / img.shape[1]))
     return cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA)
 
@@ -165,7 +167,18 @@ def contact_sheet(out, images, n, every, pool):
     cv2.imwrite(str(out), sheet)
 
 
-def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool):
+def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool, text=None, pieces=None):
+    """text(i): [(line, BGR colour, font scale), ...] for frame i; default: frame, time, speed, revisit.
+    pieces: [(first, end_exclusive), ...], stretches of the path not joined by a line; default: one."""
+    def default_text(i):
+        m, s = divmod(t[i] - t[0], 60)
+        lines = [f"frame {i}   {int(m):02d}:{s:04.1f}", f"{speed[i]:.1f} m/s   {ang[i]:.0f} deg/s"]
+        lines = [(x, (255, 255, 255), 0.65) for x in lines]
+        if revisit_of[i] >= 0:
+            lines.append((f"REVISIT of frame {revisit_of[i]}", (0, 0, 255), 0.65))
+        return lines
+    text = text or default_text
+    pieces = pieces or [(0, len(t))]
     frames = list(range(0, len(t), a.video_stride))
     first = read_small((images[min(images)], a.video_width))
     H, W = first.shape[:2]
@@ -177,7 +190,8 @@ def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool):
         return np.c_[q[:, 0], S - q[:, 1]].astype(np.int32)
     path = px(xyz[:, :2])
     base = np.full((S, S, 3), 30, np.uint8)
-    cv2.polylines(base, [path], False, (90, 90, 90), 1, cv2.LINE_AA)
+    for s, e in pieces:
+        cv2.polylines(base, [path[s:e]], False, (90, 90, 90), 1, cv2.LINE_AA)
 
     vw = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), a.video_fps, (W + S, H))
     jobs = [(images.get(i), a.video_width) for i in frames]
@@ -186,21 +200,17 @@ def make_video(out, images, t, xyz, yaw, speed, ang, revisit_of, a, pool):
         if img is not None:
             canvas[:, :W] = img[:H, :W]
         inset = base.copy()
-        cv2.polylines(inset, [path[: i + 1]], False, (0, 200, 255), 2, cv2.LINE_AA)
+        s = max(s for s, _ in pieces if s <= i)
+        cv2.polylines(inset, [path[s: i + 1]], False, (0, 200, 255), 2, cv2.LINE_AA)
         p = tuple(int(v) for v in path[i])
         tip = (int(p[0] + 15 * np.cos(yaw[i])), int(p[1] - 15 * np.sin(yaw[i])))
         cv2.arrowedLine(inset, p, tip, (0, 0, 255), 2, tipLength=0.4)
         canvas[:, W:] = inset
-        m, s = divmod(t[i] - t[0], 60)
-        lines = [f"frame {i}   {int(m):02d}:{s:04.1f}",
-                 f"{speed[i]:.1f} m/s   {ang[i]:.0f} deg/s"]
-        if revisit_of[i] >= 0:
-            lines.append(f"REVISIT of frame {revisit_of[i]}")
-        for k, txt in enumerate(lines):
-            y = 26 + 26 * k
-            col = (0, 0, 255) if txt.startswith("REVISIT") else (255, 255, 255)
-            cv2.putText(canvas, txt, (8, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4)
-            cv2.putText(canvas, txt, (8, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, col, 2)
+        y = 0
+        for txt, col, size in text(i):
+            y += int(40 * size)
+            cv2.putText(canvas, txt, (8, y), cv2.FONT_HERSHEY_SIMPLEX, size, (0, 0, 0), 4)
+            cv2.putText(canvas, txt, (8, y), cv2.FONT_HERSHEY_SIMPLEX, size, col, 2 if size > 0.6 else 1)
         vw.write(canvas)
     vw.release()
     return len(frames)

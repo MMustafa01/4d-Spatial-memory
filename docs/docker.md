@@ -135,6 +135,7 @@ Plays CODa frames 9400 to 11799 (both included) of the whole-sequence bag; no sp
 ```bash
 scripts/docker/bg.sh scripts/docker/download_egg.sh            # 36 GB, once
 scripts/docker/bg.sh scripts/docker/build_egg_bag.sh           # ~33 GB, once, no GPU
+scripts/docker/bg.sh scripts/docker/egg_overview.sh            # video, paths, events, for choosing PLAY_FRAMES; no GPU
 DATASET=egg QUEUE_FIX=1 scripts/docker/bg.sh scripts/docker/run.sh
 ```
 - Settings: [launch/egg_daaam_hydra.launch.yaml](../launch/egg_daaam_hydra.launch.yaml), a copy of DAAAM's indoor (HM3D) launch file without the viewers. Changed values are marked `EGG:`.
