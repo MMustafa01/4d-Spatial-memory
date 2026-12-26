@@ -54,6 +54,7 @@ SEQ=3 FRAMES=9400-11799 sbatch slurm/coda_segment_extract.sbatch extract        
   | seq 0, whole | `SEQ=0 FRAMES=all` |
 
 - A split goes to `$WS/data/coda/segments/seq<N>_<A>_<B>/`: renumbered from 0, with the original timestamps. That folder is the `CODA_ROOT` for the next steps.
+- Whole sequences as JPEG, in the small zips (5–15 GB each): `sbatch slurm/coda_zip_download.sbatch 3 6 4 16 21 22`. They land in `$WS/data/coda/zips_small/`; a stopped download continues where it was.
 - With `FRAMES=all`, the `CODA_ROOT` is the folder holding `2d_rect/` under `$WS/data/coda/seq<N>_raw/`.
 - The job requeues itself before its time limit (at most `MAX_REQUEUE=4` times) and continues where it stopped.
 
