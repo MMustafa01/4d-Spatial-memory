@@ -150,6 +150,9 @@ launch:
         - {from: hydra/input/left_cam/rgb/image_raw, to: $(var rgb_topic)}
         - {from: hydra/input/left_cam/rgb/camera_info, to: $(var rgb_info_topic)}
         - {from: hydra/input/left_cam/semantic/image_raw, to: $(var label_topic)}
+      # EGG: the last argument (extrinsics: identity) is ours. Camera frame = robot frame here, so Hydra's TF lookup
+      # succeeds at once, and Hydra then often hangs for good while closing its TF listener before that has started
+      # (race in rclcpp; first EGG run, 26 Dec 2026).
       args: >
         # start subst_value files
         --config-utilities-file $(var input_config_path)
@@ -167,3 +170,4 @@ launch:
         --config-utilities-yaml {enable_zmq: $(var enable_zmq), backend: {zmq_sink: {url: $(var zmq_url), send_mesh: $(var zmq_send_mesh)}}}
         --config-utilities-yaml {frontend: {objects: {bounding_box_type: $(var bounding_box_type)}}}
         --config-utilities-yaml {enable_lcd: $(var enable_lcd)}
+        --config-utilities-yaml {input: {inputs: {left_cam: {sensor: {extrinsics: {type: identity}}}}}}
