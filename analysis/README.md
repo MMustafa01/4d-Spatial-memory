@@ -9,7 +9,6 @@ Python (numpy, scipy ≥ 1.9 for `milp`, matplotlib, PyYAML). Run from the repos
 | B | `b_seq0_headroom.py` | seq 0 run `corrections.yaml` + seq 0 pose timestamps | `results/b/*` | ~15–25 min (integer programs) |
 | B | `plot_recall.py` | `results/b` | `results/b/recall_vs_frames.png` | seconds |
 | C | `c_segments.py` | `results/a/windows`, B's `new_objects_per_window.csv` | `results/c/segments.csv` | seconds |
-| D | `d_run_matching.py` | DAAAM `dsg.json` of two runs on the same bag (+ poses for t0 and the position check) | `windows.csv`, `pairs.csv`, `summary.json` | seconds |
 
 ```
 python3 analysis/a_pose_screen.py --overview-dir ../overview --out analysis/results/a
@@ -19,22 +18,6 @@ python3 analysis/plot_recall.py analysis/results/b
 python3 analysis/c_segments.py --windows-dir analysis/results/a/windows --out analysis/results/c \
     --new-objects 0:analysis/results/b/new_objects_per_window.csv
 ```
-
-D matches two runs' objects by 3D centroid (one-to-one) and reports recall per 12-s window of sequence
-time, both ways, with a go/no-go for the lookup-table noise check (median per-window recall ≥ 0.9).
-Noise check on the seq 3 split (run folders copied to the laptop; the script finds `output/coda/out_*/dsg.json`):
-```
-python3 analysis/d_run_matching.py --run-a <run1> --run-b <run2> --label-a run1 --label-b run2 \
-    --seq 3 --start-frame 9400 --overview-dir ../overview --out analysis/results/d/seq3_noise
-```
-Don't use run 29561311 as either side for background objects: its background positions are wrong
-(22 % behind the robot; the script warns). Calibration of `--max-dist` is in the script's docstring.
-
-Match tolerance: with `--seq`, a pair matches within min(2 m, 1 m + 0.05 × range), range = the objects'
-distance from the robot at their closest observation (stereo depth gets worse with range).
-`--range-slope 0` gives the fixed `--max-dist`. Noise check results (27 Dec 2026, seq 3 split, Marvin A40):
-1× pair 29652401/29721914 0.60 (no-go: the runs share only 23 % of frames); 0.25× pair 29724030/31 0.904
-(go, just). The slope was read off the 0.25× pair, so confirm it on an independent pair.
 
 Pose source: `--overview-dir` reads `overview/seq<n>/frames.csv` (written by `scripts/sequence_overview.py`
 from `poses/dense_global`; 1 mm / 0.1° precision). `--poses-dir` reads raw CODa `poses/` instead and
