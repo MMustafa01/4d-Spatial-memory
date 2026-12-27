@@ -12,6 +12,8 @@ then sent ~70 KB/s per connection, so 29,448 single images would spend nearly al
 
 Every finished piece is noted in <seq>.zip.progress; a rerun fetches only the missing ones. At the end every
 file in the zip is CRC-checked, the .part file is renamed to <seq>.zip and its SHA-256 is written next to it.
+Before a piece is noted, it is forced to disk, read back and compared with what was received: on 27 Dec 2026 a
+file system error on Marvin left gaps in pieces that had been written without any error of their own.
 A piece that fails is retried after 1, 2, 4, ... 30 min (--tries), so a short server outage is waited out
 without hammering the server.
 """
@@ -25,6 +27,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -49,20 +52,43 @@ def remote_info(url, timeout):
         return int(r.headers["Content-Length"]), r.headers.get("ETag", "")
 
 
-def fetch(url, fd, a, b, timeout):
-    """Write bytes a..b (inclusive) of url to the same place in fd."""
+def fetch(url, part, a, b, timeout):
+    """Write bytes a..b (inclusive) of url to the same place in the file part, and check they are there."""
+    fd = os.open(part, os.O_RDWR)
+    try:
+        crc = receive(url, fd, a, b, timeout)
+        os.fsync(fd)
+        os.posix_fadvise(fd, a, b + 1 - a, os.POSIX_FADV_DONTNEED)   # read back from disk, not from memory
+        back, pos = 0, a
+        while pos <= b:
+            data = os.pread(fd, min(1 << 20, b + 1 - pos), pos)
+            if not data:
+                break
+            back = zlib.crc32(data, back)
+            pos += len(data)
+        if back != crc:
+            raise OSError("the data on disk differs from what was received")
+    finally:
+        os.close(fd)
+
+
+def receive(url, fd, a, b, timeout):
+    """Write bytes a..b (inclusive) of url to the same place in fd; returns their CRC-32."""
     req = urllib.request.Request(url, headers={"Range": f"bytes={a}-{b}"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         # Anything but this range (e.g. a server that ignores Range) would corrupt the file.
         if r.status != 206 or not r.headers.get("Content-Range", "").startswith(f"bytes {a}-{b}/"):
             raise OSError(f"asked for {a}-{b}, got HTTP {r.status} {r.headers.get('Content-Range')}")
-        pos = a
+        pos, crc = a, 0
         while pos <= b:
             data = r.read(min(1 << 18, b + 1 - pos))
             if not data:
                 raise OSError(f"connection closed after {pos - a} of {b + 1 - a} bytes")
-            os.pwrite(fd, data, pos)
+            if os.pwrite(fd, data, pos) != len(data):
+                raise OSError("short write")
+            crc = zlib.crc32(data, crc)
             pos += len(data)
+    return crc
 
 
 def verify(path, seq):
@@ -112,6 +138,7 @@ def main():
 
     fd = os.open(part, os.O_RDWR | os.O_CREAT)
     os.ftruncate(fd, size)
+    os.close(fd)
     lock, t0, got = threading.Lock(), time.time(), 0
     if not lines:
         progress.write_text(head + "\n")
@@ -120,10 +147,9 @@ def main():
 
     def job(i):
         lo, hi = i * piece, min(size, (i + 1) * piece) - 1
-        retry(f"piece {i}", lambda: fetch(url, fd, lo, hi, a.timeout), a.tries, a.wait)
+        retry(f"piece {i}", lambda: fetch(url, part, lo, hi, a.timeout), a.tries, a.wait)
         with lock, open(progress, "a") as f:
-            os.fsync(fd)                # data first, then the note that it is there
-            f.write(f"{i}\n")
+            f.write(f"{i}\n")           # only now: fetch() has checked the piece on disk
         return hi + 1 - lo
 
     with ThreadPoolExecutor(a.workers) as ex:
@@ -140,7 +166,6 @@ def main():
             for f in futs:
                 f.cancel()
             raise
-    os.close(fd)
     verify(part, a.seq)
     h = hashlib.sha256()
     with open(part, "rb") as f:
