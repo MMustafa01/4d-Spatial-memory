@@ -53,8 +53,11 @@ PYTHONPATH=$BD CMAKE_ARGS="-Dpybind11_DIR=$(PYTHONPATH=$BD python3 -m pybind11 -
     pip install --no-build-isolation --no-deps --target "$OUT.partial" "$SRC" > "$TMP/pip_build.log" 2>&1 \
     || { tail -60 "$TMP/pip_build.log"; exit 1; }
 tail -3 "$TMP/pip_build.log"
-# Runtime deps the image lacks (the rest of pyproject.toml is already installed: numpy, scipy, click, ...).
-uv pip install --target "$OUT.partial" --exclude-newer "$BUILT" --no-deps distinctipy \
+# Runtime deps the image lacks (the rest of both pyproject.tomls is installed: numpy, scipy, click, pandas, ...;
+# rosbags is imported only for ROS1 bags). Importing hydra_python prints "Cannot register already existent
+# type" errors (27 Dec, job 29735181): Hydra registers some types from headers, and pybind11 builds the
+# bindings with hidden symbols, so they register a second time; the first registration stays in force.
+uv pip install --target "$OUT.partial" --exclude-newer "$BUILT" --no-deps distinctipy sortedcontainers \
     "spark_dataset_interfaces @ git+https://github.com/MIT-SPARK/spark_dataset_interfaces"
 
 # Checks: import, DAAAM sees it, Khronos plugin loads, same pybind11 internals as spark_dsg.
