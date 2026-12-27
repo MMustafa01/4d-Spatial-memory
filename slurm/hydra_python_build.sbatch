@@ -63,7 +63,7 @@ uv pip install --target "$OUT.partial" --exclude-newer "$BUILT" --no-deps distin
 # Checks: import, DAAAM sees it, Khronos plugin loads, same pybind11 internals as spark_dsg.
 export PYTHONPATH=$OUT.partial:${PYTHONPATH:-}
 python3 - <<EOF
-import glob, os, re
+import re, sys
 import hydra_python, spark_dsg
 print("hydra_python:", hydra_python.__file__)
 from daaam.hydra.integration import HYDRA_AVAILABLE
@@ -71,12 +71,16 @@ assert HYDRA_AVAILABLE, "daaam.hydra.integration could not import hydra_python"
 from daaam.hydra.runner import HydraPipelineRunner
 with hydra_python.external_plugins("khronos"):
     print("khronos plugin: loaded")
-def internals(mod):
+def internals(prefix):
+    # the loaded extension modules (spark_dsg is an editable install: its .so is not in the package dir)
+    sos = {m.__file__ for n, m in list(sys.modules.items())
+           if n.split(".")[0] == prefix and str(getattr(m, "__file__", "")).endswith(".so")}
+    print(prefix, "extension modules:", sorted(sos))
     ids = set()
-    for so in glob.glob(os.path.join(os.path.dirname(mod.__file__), "*.so")):
+    for so in sos:
         ids |= set(re.findall(rb"__pybind11_internals_v[0-9A-Za-z_]+", open(so, "rb").read()))
     return ids
-a, b = internals(spark_dsg), internals(hydra_python)
+a, b = internals("spark_dsg"), internals("hydra_python")
 print("pybind11 internals spark_dsg:", a, "hydra_python:", b)
 assert a and a == b, "pybind11 internals differ: scene graphs cannot pass between spark_dsg and hydra_python"
 print("CHECKS OK")
