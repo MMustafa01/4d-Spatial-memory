@@ -34,7 +34,7 @@
 #       sbatch slurm/navqa_eval.sbatch $WS/runs/20261217_1104_seq3_seg9400-11799_q100_29652401
 
 set -euo pipefail
-RUN_DIR=${1:?usage: sbatch slurm/navqa_eval.sbatch <run dir>}
+RUN_DIR=${RUN_DIR:-${1:?usage: sbatch slurm/navqa_eval.sbatch <run dir>}}   # RUN_DIR=... when the script comes on stdin
 RUN_DIR=$(readlink -f "$RUN_DIR")
 cd "$SLURM_SUBMIT_DIR"
 REPO_DIR=$(git rev-parse --show-toplevel)
@@ -64,7 +64,11 @@ SEEDS=${SEEDS:-0}
 N_SAMPLES=${N_SAMPLES:-20}            # summarize_regions.py default, as in RUNNING.md
 QUESTIONS=${QUESTIONS:-}              # empty: DAAAM's full OC-NaVQA question file
 
-OUT=$(ls -d "$RUN_DIR"/output/coda/out_* | head -1)
+# The folder holding DAAAM's dsg.json: output/coda/out_*/ for ROS runs, one level deeper
+# (out_<A>/out_<B>/) for no-ROS runs (slurm/noros_run.sbatch); Hydra's own dsg.json files are skipped.
+DSG=$(find "$RUN_DIR/output/coda" -name dsg.json -not -path '*hydra_output*' | sort | head -1)
+test -n "$DSG" || { echo "ERROR: no DAAAM dsg.json under $RUN_DIR/output/coda"; exit 1; }
+OUT=$(dirname "$DSG")
 # The sequence comes from the run folder name (<date>_seq<N>...): DAAAM's ROS node never sets dataset.sequence,
 # so pipeline_config.yaml records its default '0' for every ROS run. SEQ=<n> overrides.
 SEQ=${SEQ:-$(basename "$RUN_DIR" | sed -n 's/.*_seq\([0-9]\+\).*/\1/p')}
