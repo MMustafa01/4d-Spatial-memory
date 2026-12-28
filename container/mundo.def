@@ -1,0 +1,40 @@
+Bootstrap: docker
+From: mambaorg/micromamba:2.10-ubuntu24.04
+
+# Mundo's renderer (proxy video -> realistic video) for Marvin's A40 nodes.
+# Built by slurm/mundo_build.sbatch, used by slurm/mundo_weights.sbatch and slurm/mundo_render.sbatch.
+# Same Mesa and requirements as container/docker/mundo.Dockerfile. Differences: torch 2.8.0 instead of 2.11, because
+# FlashAttention 2.8.3 has a prebuilt wheel for it (nothing is compiled), and no viewer, SAM 3 or Claude CLI packages.
+# Not inside: model weights and Mundo's code. Both are in $WS and mounted.
+
+%post
+    set -eu
+    export PIP_NO_CACHE_DIR=1
+    micromamba install -y -n base -c conda-forge python=3.11 "mesalib=26.3.2" "ffmpeg=7.*"
+    export PATH=/opt/conda/bin:$PATH
+    pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.8.0 torchvision==0.23.0
+    pip install \
+        numpy==2.4.6 scipy==1.17.1 pillow==13.0.0 opencv-python-headless==5.1.0.95 shapely==2.2.0 \
+        mujoco==3.17.0 PyOpenGL==4.0.0 \
+        transformers==5.27.1 accelerate==1.16.0 safetensors huggingface_hub==2.8.0 av==18.1.1 einops==0.8.2 tqdm==4.70.2
+    pip install --no-deps "flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu12torch2.8cxx11abiTRUE-cp311-cp311-linux_x86_64.whl#sha256=3d41b2fc55753faa7f45d6568ea73a96b96afb48b82994ab9b49bcbcb6c87588"
+    pip freeze > /opt/pip-freeze.txt
+    micromamba clean -a -y
+
+%environment
+    export PATH=/opt/conda/bin:$PATH
+    export MUNDO_MESA_PREFIX=/opt/conda
+    export PYTHONNOUSERSITE=1
+    export PYTHONDONTWRITEBYTECODE=1
+    export LANG=C.UTF-8
+
+%runscript
+    exec "$@"
+
+%test
+    export PATH=/opt/conda/bin:$PATH PYTHONNOUSERSITE=1
+    python -c "
+import torch, torchvision, transformers, accelerate, av, cv2, mujoco
+from flash_attn import flash_attn_func
+from transformers import Qwen3VLForConditionalGeneration, Qwen3VLModel
+print('torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, 'flash-attn ok')"

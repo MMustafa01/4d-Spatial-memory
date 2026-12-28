@@ -77,6 +77,25 @@ The settings file for each run is written to `<run>/mundo_config.json` with this
 
 `PROMPT="..."` with `recreate` passes a request to the agent, e.g. to give the kettles their own boxes.
 
+## Realistic video of a world (Marvin, 4 A40s)
+Mundo's renderer turns the proxy video into a realistic one with the video model MiniMax-H3. **Its [licence](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) excludes the EU, UK, South Korea and US; read it before running this or sharing a video.**
+
+The jobs don't touch the checkout, so other jobs can keep using it. On Marvin, from the checkout:
+```
+git fetch; C=$(git rev-parse origin/<branch>)
+B=$(git show $C:slurm/mundo_build.sbatch   | REPO_COMMIT=$C sbatch --parsable)
+W=$(git show $C:slurm/mundo_weights.sbatch | REPO_COMMIT=$C sbatch --parsable --dependency=afterok:$B)
+git show $C:slurm/mundo_render.sbatch      | REPO_COMMIT=$C sbatch --dependency=afterok:$W
+```
+
+| Job | What it does |
+|---|---|
+| `mundo_build` (CPU) | Builds `container/mundo.def`, fetches Mundo's code, tests both with a proxy video |
+| `mundo_weights` (CPU) | Downloads the models (~144 GB), merges Mundo's LoRA and cuts the video model into 4 pieces (~66 GB) |
+| `mundo_render` (4 A40s) | Mundo's office example as a test, then `SCENE` (a folder with `world/` and `trajectory.json`). Output: `$WS/runs/mundo/render/<date>_<job>/<scene>/video.mp4` |
+
+`scripts/mundo/render.py` is Mundo's `render` command with the text encoder (51.5 GB) spread over two A40s.
+
 ## Physical interaction from an instruction (GPU, Claude)
 
 Stage (b) of the paper, without the video model: Claude reads the instruction and writes the actions (which objects
