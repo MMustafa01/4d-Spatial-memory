@@ -103,6 +103,13 @@ def main():
         session_expiration_sec=7 * 24 * 3600, default_output_prob_thresh=a.prob_thresh,
     )
     build_s = time.time() - t0
+    # Upstream bug at 8a0d491 (job 29737543, 28 Dec): Sam3BasePredictor.start_session always passes
+    # offload_state_to_cpu, which the multiplex model's init_state does not take. Drop arguments
+    # init_state does not accept; start_session itself runs unchanged.
+    import inspect
+    _init_state = pred.model.init_state
+    _params = inspect.signature(_init_state).parameters
+    pred.model.init_state = lambda **kw: _init_state(**{k: v for k, v in kw.items() if k in _params})
     t0 = time.time()
     sid = pred.handle_request({"type": "start_session", "resource_path": tmp})["session_id"]
     torch.cuda.synchronize()
@@ -126,69 +133,77 @@ def main():
 
     all_start = time.time()
     for coda, prompt in classes:
-        pred.handle_request({"type": "reset_session", "session_id": sid})
-        torch.cuda.reset_peak_memory_stats()
-        torch.cuda.synchronize()
-        t0 = time.time()
-        pred.handle_request({"type": "add_prompt", "session_id": sid, "frame_index": 0, "text": prompt})
-        torch.cuda.synchronize()
-        prompt_s = time.time() - t0
-        ms, nobj, ids = [], [], set()
-        fname = re.sub(r"[^a-z0-9]+", "_", prompt.lower()).strip("_")
-        out = gzip.open(os.path.join(a.out, "masklets", f"{fname}.jsonl.gz"), "wt")
-        t_prop = time.time()
-        t_last = t_prop
-        for r in pred.handle_stream_request({
-                "type": "propagate_in_video", "session_id": sid, "propagation_direction": "forward",
-                "start_frame_index": 0, "output_prob_thresh": a.prob_thresh}):
+        try:
+            pred.handle_request({"type": "reset_session", "session_id": sid})
+            torch.cuda.reset_peak_memory_stats()
             torch.cuda.synchronize()
-            now = time.time()
-            dt = (now - t_last) * 1000.0
-            t_last = now
-            i, o = r["frame_index"], r["outputs"]
-            oid = np.asarray(o["out_obj_ids"]).tolist()
-            ids.update(oid)
-            ms.append(dt)
-            nobj.append(len(oid))
-            fw.writerow([prompt, i, sources[i], f"{dt:.1f}", len(oid)])
-            out.write(json.dumps({
-                "frame": i, "source": sources[i], "obj_ids": oid,
-                "probs": np.round(np.asarray(o["out_probs"], dtype=float), 4).tolist(),
-                "boxes_xywh": np.round(np.asarray(o["out_boxes_xywh"], dtype=float), 5).tolist(),
-                "rle": [] if a.no_masks else rle(np.asarray(o["out_binary_masks"])),
-            }) + "\n")
-        out.close()
-        prop_s = time.time() - t_prop
-        peak = torch.cuda.max_memory_allocated() / 1e9
-        nobj_a = np.array(nobj) if nobj else np.zeros(1)
-        row = dict(
-            coda_class=coda, prompt=prompt, frames=len(ms), prompt_s=round(prompt_s, 2),
-            propagate_s=round(prop_s, 1),
-            ms_per_frame_mean=round(float(np.mean(ms)), 1) if ms else None,
-            ms_per_frame_median=round(float(np.median(ms)), 1) if ms else None,
-            peak_gpu_gb=round(peak, 2), unique_objects=len(ids),
-            mean_objects_per_frame=round(float(nobj_a.mean()), 2),
-            max_objects_per_frame=int(nobj_a.max()),
-            frames_at_cap=int((nobj_a >= a.max_objects).sum()),
-            frames_with_objects=int((nobj_a > 0).sum()),
-        )
-        pw.writerow(list(row.values()))
-        pf.flush()
-        ff.flush()
-        summary["classes"][prompt] = row
-        done = list(summary["classes"].values())
-        summary["classes_done"] = len(done)
-        summary["total_s"] = round(time.time() - all_start, 1)
-        summary["all_classes_ms_per_frame"] = round(
-            sum(c["prompt_s"] * 1000 + c["propagate_s"] * 1000 for c in done) / max(1, a.count), 1)
-        summary["peak_gpu_gb_max"] = max(c["peak_gpu_gb"] for c in done)
-        json.dump(summary, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
-        print(f"{prompt:22s} {row['propagate_s']:7.1f} s  {row['ms_per_frame_median']} ms/frame  "
-              f"objs {row['unique_objects']:3d} (max/frame {row['max_objects_per_frame']}, at cap "
-              f"{row['frames_at_cap']})  peak {peak:.1f} GB", flush=True)
+            t0 = time.time()
+            pred.handle_request({"type": "add_prompt", "session_id": sid, "frame_index": 0, "text": prompt})
+            torch.cuda.synchronize()
+            prompt_s = time.time() - t0
+            ms, nobj, ids = [], [], set()
+            fname = re.sub(r"[^a-z0-9]+", "_", prompt.lower()).strip("_")
+            out = gzip.open(os.path.join(a.out, "masklets", f"{fname}.jsonl.gz"), "wt")
+            t_prop = time.time()
+            t_last = t_prop
+            for r in pred.handle_stream_request({
+                    "type": "propagate_in_video", "session_id": sid, "propagation_direction": "forward",
+                    "start_frame_index": 0, "output_prob_thresh": a.prob_thresh}):
+                torch.cuda.synchronize()
+                now = time.time()
+                dt = (now - t_last) * 1000.0
+                t_last = now
+                i, o = r["frame_index"], r["outputs"]
+                oid = np.asarray(o["out_obj_ids"]).tolist()
+                ids.update(oid)
+                ms.append(dt)
+                nobj.append(len(oid))
+                fw.writerow([prompt, i, sources[i], f"{dt:.1f}", len(oid)])
+                out.write(json.dumps({
+                    "frame": i, "source": sources[i], "obj_ids": oid,
+                    "probs": np.round(np.asarray(o["out_probs"], dtype=float), 4).tolist(),
+                    "boxes_xywh": np.round(np.asarray(o["out_boxes_xywh"], dtype=float), 5).tolist(),
+                    "rle": [] if a.no_masks else rle(np.asarray(o["out_binary_masks"])),
+                }) + "\n")
+            out.close()
+            prop_s = time.time() - t_prop
+            peak = torch.cuda.max_memory_allocated() / 1e9
+            nobj_a = np.array(nobj) if nobj else np.zeros(1)
+            row = dict(
+                coda_class=coda, prompt=prompt, frames=len(ms), prompt_s=round(prompt_s, 2),
+                propagate_s=round(prop_s, 1),
+                ms_per_frame_mean=round(float(np.mean(ms)), 1) if ms else None,
+                ms_per_frame_median=round(float(np.median(ms)), 1) if ms else None,
+                peak_gpu_gb=round(peak, 2), unique_objects=len(ids),
+                mean_objects_per_frame=round(float(nobj_a.mean()), 2),
+                max_objects_per_frame=int(nobj_a.max()),
+                frames_at_cap=int((nobj_a >= a.max_objects).sum()),
+                frames_with_objects=int((nobj_a > 0).sum()),
+            )
+            pw.writerow(list(row.values()))
+            pf.flush()
+            ff.flush()
+            summary["classes"][prompt] = row
+            done = list(summary["classes"].values())
+            summary["classes_done"] = len(done)
+            summary["total_s"] = round(time.time() - all_start, 1)
+            summary["all_classes_ms_per_frame"] = round(
+                sum(c["prompt_s"] * 1000 + c["propagate_s"] * 1000 for c in done) / max(1, a.count), 1)
+            summary["peak_gpu_gb_max"] = max(c["peak_gpu_gb"] for c in done)
+            json.dump(summary, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
+            print(f"{prompt:22s} {row['propagate_s']:7.1f} s  {row['ms_per_frame_median']} ms/frame  "
+                  f"objs {row['unique_objects']:3d} (max/frame {row['max_objects_per_frame']}, at cap "
+                  f"{row['frames_at_cap']})  peak {peak:.1f} GB", flush=True)
+        except Exception as e:  # keep the other classes; the error is in summary.json
+            import traceback
+            traceback.print_exc()
+            summary.setdefault("errors", {})[prompt] = f"{type(e).__name__}: {e}"
+            json.dump(summary, open(os.path.join(a.out, "summary.json"), "w"), indent=1)
 
     pred.handle_request({"type": "close_session", "session_id": sid})
-    print(f"DONE {len(classes)} classes in {summary.get('total_s')} s; all classes together "
+    if not summary["classes"]:
+        sys.exit(f"ERROR: every class failed: {summary.get('errors')}")
+    print(f"DONE {len(summary['classes'])}/{len(classes)} classes in {summary.get('total_s')} s; all classes together "
           f"{summary.get('all_classes_ms_per_frame')} ms per frame", flush=True)
 
 
