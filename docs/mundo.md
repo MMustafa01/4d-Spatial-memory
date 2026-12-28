@@ -63,6 +63,15 @@ Mundo's reconstruction (stage (a) of the paper) builds a new `scene.json` from t
 
 The settings file for each run is written to `<run>/mundo_config.json` with this machine's paths. Mundo's own `configs/mundo.json` stays unchanged.
 
+## A room of the EGG dataset (GPU, Claude)
+[EGG](https://huggingface.co/datasets/phuoc101/EGG-Dataset) is a robot's RGB-D recording of a coffee room and an office with measured camera positions, so Pi3X isn't needed. `scripts/mundo/egg_kitchen.txt` lists 48 frames of recording 2 without the person; Mundo takes at most 48 views.
+
+| Command | What it does |
+|---|---|
+| `scripts/docker/mundo.sh egg` | Images, cameras and depth of those frames in `$WS/data/mundo/egg_kitchen` (`FRAMES=<list>` for others) |
+| `WORLD=$WS/data/mundo/egg_kitchen RUN_TAG=-egg_kitchen scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | The world in `$WS/runs/mundo/recreate/<time>-with-cameras-egg_kitchen/world` |
+| `WORLD=<run>/world OUT=<run> VIEWS="0 3 6 9" HFOV=60 scripts/docker/mundo.sh preview` | Proxy video along the robot's own way into the kitchen, sped up to 5.2 s |
+
 ## Physical interaction from an instruction (GPU, Claude)
 
 Stage (b) of the paper, without the video model: Claude reads the instruction and writes the actions (which objects

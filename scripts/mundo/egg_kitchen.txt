@@ -1,0 +1,7 @@
+# EGG kitchen / coffee room: 48 views of recording 2 without the person, chosen by eye on 28 Dec 2026.
+# Numbers are EGG's own frame numbers (color_frame_XXXX.png).
+batch 2
+2 34 46 56 64 72 80 90 96 103 121 1054
+1059 1067 1073 1079 1084 1088 1825 1828 1833 1836 1839 1847
+1853 1857 2134 2147 2272 2328 2335 2838 2841 2854 2866 2873
+2880 2904 2912 2954 3008 3469 3472 3475 3482 3497 3523 3541

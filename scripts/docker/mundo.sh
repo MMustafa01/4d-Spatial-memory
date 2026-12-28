@@ -13,10 +13,14 @@
 #   scripts/docker/mundo.sh recreate   Mundo's reconstruction of the office from its 48 photos, Claude as the agent
 #                                      -> $WS/runs/mundo/recreate/<time>/world; CAMERAS=0: Pi3X estimates the cameras;
 #                                      LOOP=paper: edit/review rounds as in the paper (default: Mundo's code, 1 round)
+#   scripts/docker/mundo.sh egg        frames of the EGG dataset ($FRAMES, default the kitchen) -> images and cameras for
+#                                      recreate in $WS/data/mundo/<name>; then WORLD=<that folder> ... recreate
 #   scripts/docker/mundo.sh interact   Mundo's physical interaction for INSTRUCTION="..." in $WORLD, without the video
 #                                      model: Claude's actions, finer shapes, MuJoCo -> $WS/runs/mundo/interact/<time>
 #                                      OVERVIEW=1: fixed camera above the room (for actions spread across it)
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
+# VIEWS="0 3 6 9" makes preview fly through those context views of $WORLD (default: the shipped office path);
+# HFOV=<degrees> sets the preview's field of view. RUN_TAG=<text> is added to the name of a recreate run.
 # REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
 # (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free). FREE=<free.txt of interact> sets its objects free.
 set -euo pipefail
@@ -121,6 +125,7 @@ case "${1:-}" in
             budget='{"max_editor_sessions": 10, "max_editor_actions": 64, "max_session_actions": 30, "max_session_seconds": 300, "max_edit_seconds": 3600, "no_progress_patience": 1}'
             NAME=$NAME-paperloop
         fi
+        NAME=$NAME${RUN_TAG:-}
         require_clean_repo
         gpu_guard
         RUN=$WS/runs/mundo/recreate/$(date +%Y%m%d-%H%M%S)-$NAME
@@ -146,9 +151,24 @@ CONFIG
             --images "$WORLD/images" "${cameras[@]}" --config "$RUN/mundo_config.json" --out "$RUN"
         echo "viewer with the new world: WORLD=$RUN/world OUT=$RUN $0 viewer"
         ;;
+    egg)
+        require_clean_repo
+        FRAMES=${FRAMES:-$REPO_DIR/scripts/mundo/egg_kitchen.txt}
+        DEST=$WS/data/mundo/$(basename "$FRAMES" .txt)
+        mkdir -p "$WS/data/mundo"
+        mundo python "$REPO_DIR/scripts/mundo/egg_views.py" --egg "$WS/data/egg" --frames "$FRAMES" --out "$DEST"
+        { echo "egg:      $(tr '\n' ' ' < "$WS/data/egg.SOURCE")"; echo "frames:   $FRAMES"
+          echo "repo:     $(git rev-parse HEAD)"; } > "$DEST/SOURCE"
+        echo "next: WORLD=$DEST RUN_TAG=-$(basename "$DEST") scripts/docker/bg.sh $0 recreate"
+        ;;
     preview)
-        mundo python -m mundo preview --world "$WORLD" \
-            --trajectory "$REPO_DIR/Mundo/examples/assets/office/trajectory.json" --out "$OUT"
+        trajectory=$REPO_DIR/Mundo/examples/assets/office/trajectory.json
+        if [ -n "${VIEWS:-}" ]; then
+            trajectory=$OUT/trajectory.json
+            # shellcheck disable=SC2086  # VIEWS is a list
+            mundo python "$REPO_DIR/scripts/mundo/views_trajectory.py" --world "$WORLD" --views $VIEWS --out "$trajectory"
+        fi
+        mundo python -m mundo preview --world "$WORLD" --trajectory "$trajectory" ${HFOV:+--hfov "$HFOV"} --out "$OUT"
         ;;
     selftest)
         mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}" "${free[@]}" "${@:2}"
@@ -172,5 +192,5 @@ CONFIG
         echo "viewer: REFINED=$RUN/refined.json FREE=$RUN/free.txt WORLD=$WORLD OUT=$RUN $0 viewer"
         ;;
     *)
-        sed -n '2,21p' "$0"; exit 1 ;;
+        sed -n '2,25p' "$0"; exit 1 ;;
 esac
