@@ -73,6 +73,24 @@ def main():
     assert [int(r["new_tracks"]) for r in rows] == [2, 1, 0, 0, 1]
     assert [int(r["gone_tracks"]) for r in rows] == [0, 0, 1, 2, 0]
     assert all(float(r[k]) >= 0 for r in rows for k in ("segment_ms", "track_ms", "process_ms"))
+    # hard_exit: a non-daemon worker that never ends must not keep the process alive past the grace time
+    import subprocess, time as _t
+    code = (
+        "import multiprocessing as mp, sys, time\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "import run_logged\n"
+        "def forever():\n    time.sleep(600)\n"
+        "if __name__ == '__main__':\n"
+        "    mp.set_start_method('spawn')\n"
+        "    mp.Process(target=forever).start()\n"
+        "    run_logged.hard_exit(3, grace_s=1)\n")
+    t0 = _t.time()
+    with tempfile.TemporaryDirectory() as tmp:   # a file, not -c: spawn re-imports the main script
+        script = Path(tmp) / "hang.py"
+        script.write_text(code)
+        r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 3, (r.returncode, r.stderr)
+    assert "1 worker(s) terminated" in r.stdout and _t.time() - t0 < 30, r.stdout
     print("run_logged tests OK")
 
 
