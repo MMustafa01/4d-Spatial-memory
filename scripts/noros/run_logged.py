@@ -82,6 +82,7 @@ def track_ids(tracks):
 
 class FrameLog:
     """Wraps an orchestrator's per-frame calls and writes one CSV row per processed frame."""
+    instances = []
 
     def __init__(self, orchestrator, dataset, path, sync=None):
         self.dataset, self.sync = dataset, sync or (lambda: None)
@@ -92,6 +93,7 @@ class FrameLog:
         self.writer.writeheader()
         self.seen, self.prev, self.row = set(), set(), None
         atexit.register(self.close)
+        FrameLog.instances.append(self)
         seg, trk = orchestrator.segmentation_service, orchestrator.tracking_service
         seg.segment = self._timed(seg.segment, "segment_ms", self._after_segment)
         trk.update = self._timed(trk.update, "track_ms", self._after_update)
@@ -177,7 +179,40 @@ def main():
     rp.CodaDataset = strided_coda
     rp.HydraPipelineRunner = LoggedRunner
     sys.argv = [str(DAAAM_ROOT / "scripts" / "run_pipeline.py")] + rest
-    rp.main()
+    code = 0
+    try:
+        rp.main()
+    except SystemExit as e:   # run_pipeline.py's own error exits
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    hard_exit(code)
+
+
+def hard_exit(code, grace_s=30):
+    """Exit without interpreter finalisation, after DAAAM has written its results.
+
+    Jobs 29746734/35 (stride 2/4, 28 Dec 2026) wrote final_stats.json and dsg.json, then hung until the
+    Slurm time limit; job 29737355 hung the same way in Py_FinalizeEx, a thread blocked writing to a
+    worker's queue. multiprocessing's atexit handler joins DAAAM's non-daemon spawn workers, and queue
+    feeder threads are joined at exit too. Here: flush, give the workers grace_s to end, terminate the
+    rest, then os._exit (no atexit handlers, no thread joins). Our own per-frame log is closed first."""
+    import multiprocessing as mp
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:
+            pass
+    for fl in list(FrameLog.instances):
+        fl.close()
+    deadline = time.time() + grace_s
+    for c in mp.active_children():
+        c.join(max(0.0, deadline - time.time()))
+    left = mp.active_children()
+    for c in left:
+        c.terminate()
+    for c in left:
+        c.join(5)
+    print(f"[run_logged] exit {code} ({len(left)} worker(s) terminated after {grace_s} s)", flush=True)
+    os._exit(code)
 
 
 if __name__ == "__main__":
