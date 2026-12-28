@@ -18,7 +18,8 @@ REPO_DIR=$(git rev-parse --show-toplevel)
 WS=${WS:-$(ws_find daaam)}
 MUNDO_COMMIT=$(git -C "$REPO_DIR" rev-parse "$REPO_COMMIT:Mundo")   # the submodule commit the repo records
 MUNDO=$WS/src/Mundo-${MUNDO_COMMIT:0:7}
-NAME=mundo-${REPO_COMMIT:0:7}
+DEF_COMMIT=$(git -C "$REPO_DIR" log -1 --format=%H "$REPO_COMMIT" -- container/mundo.def)   # last change of the recipe
+NAME=mundo-${DEF_COMMIT:0:7}   # so an image that is already built is used again
 OUT=$WS/images/$NAME.sif
 
 export APPTAINER_CACHEDIR=${APPTAINER_CACHEDIR:-$WS/apptainer/cache}
@@ -45,7 +46,8 @@ apptainer exec "$OUT" cat /opt/pip-freeze.txt > "$WS/images/$NAME.pip-freeze.txt
 
 echo "== test: proxy video of Mundo's office example (CPU)"
 T=$MUNDO/examples/assets/office
-apptainer exec --bind "$WS" --bind "$LOCAL_TMP" --env PYTHONPATH="$MUNDO" "$OUT" \
+mkdir -m 700 "$LOCAL_TMP/xdg"   # Mesa's scratch files; the job's own XDG_RUNTIME_DIR doesn't exist in the container
+apptainer exec --bind "$WS" --bind "$LOCAL_TMP" --env PYTHONPATH="$MUNDO",XDG_RUNTIME_DIR="$LOCAL_TMP/xdg" "$OUT" \
     python -m mundo preview --world "$T/world" --trajectory "$T/trajectory.json" --out "$LOCAL_TMP/office"
 ls -l "$LOCAL_TMP/office/proxy.mp4"
 ln -sfn "$NAME.sif" "$WS/images/mundo.sif"

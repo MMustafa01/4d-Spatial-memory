@@ -31,7 +31,9 @@ test -s "$W/mundo_4gpu/meta.json" || { echo "ERROR: run slurm/mundo_weights.sbat
 RUN_DIR=$WS/runs/mundo/render/$(date +%Y%m%d_%H%M)_${SLURM_JOB_ID}
 P=$RUN_DIR/provenance
 mkdir -p "$P"
-trap 'kill ${SMI_PID:-0} 2>/dev/null || true' EXIT
+XDG=/tmp/${USER}-mundo-render-${SLURM_JOB_ID}   # Mesa's scratch files; the job's own XDG_RUNTIME_DIR doesn't exist in the container
+mkdir -m 700 "$XDG"
+trap 'rm -rf "$XDG"; kill ${SMI_PID:-0} 2>/dev/null || true' EXIT
 for f in scripts/mundo/render.py scripts/mundo/nccl_check.py slurm/mundo_render.sbatch; do
     git -C "$REPO_DIR" show "$REPO_COMMIT:$f" > "$P/$(basename "$f")"
 done
@@ -52,7 +54,8 @@ nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,nohea
 nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used,power.draw --format=csv -l 2 > "$RUN_DIR/gpu.csv" &
 SMI_PID=$!
 
-inside() { apptainer exec --nv --bind "$WS" --env PYTHONPATH="$MUNDO",HF_HUB_OFFLINE=1 "$IMG" "$@"; }
+inside() { apptainer exec --nv --bind "$WS" --bind "$XDG" \
+    --env PYTHONPATH="$MUNDO",HF_HUB_OFFLINE=1,XDG_RUNTIME_DIR="$XDG" "$IMG" "$@"; }
 
 check() { inside timeout -k 10 180 python -m torch.distributed.run --standalone --nproc_per_node=4 "$P/nccl_check.py"; }
 if ! check; then
