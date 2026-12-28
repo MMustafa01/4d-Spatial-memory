@@ -71,6 +71,9 @@ The settings file for each run is written to `<run>/mundo_config.json` with this
 | `scripts/docker/mundo.sh egg` | Images, cameras and depth of those frames in `$WS/data/mundo/egg_kitchen` (`FRAMES=<list>` for others) |
 | `WORLD=$WS/data/mundo/egg_kitchen RUN_TAG=-egg_kitchen scripts/docker/bg.sh scripts/docker/mundo.sh recreate` | The world in `$WS/runs/mundo/recreate/<time>-with-cameras-egg_kitchen/world` |
 | `WORLD=<run>/world OUT=<run> VIEWS="0 3 6 9" HFOV=60 scripts/docker/mundo.sh preview` | Proxy video along the robot's own way into the kitchen, sped up to 5.2 s |
+| `... VIEWS="0 3 6 9 32 33 34 36 38" CHUNKS=2 HFOV=60 ... preview` | The same, then a turn to the big table (8.9 s) |
+
+`PROMPT="..."` with `recreate` passes a request to the agent, e.g. to give the kettles their own boxes.
 
 ## Physical interaction from an instruction (GPU, Claude)
 

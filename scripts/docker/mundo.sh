@@ -20,7 +20,8 @@
 #                                      OVERVIEW=1: fixed camera above the room (for actions spread across it)
 # WORLD=<proxy world folder> picks another world (default: the office that ships with Mundo).
 # VIEWS="0 3 6 9" makes preview fly through those context views of $WORLD (default: the shipped office path);
-# HFOV=<degrees> sets the preview's field of view. RUN_TAG=<text> is added to the name of a recreate run.
+# HFOV=<degrees> sets the preview's field of view, CHUNKS=2 makes it longer (5.2 s, 3.75 s more per further chunk).
+# RUN_TAG=<text> is added to the name of a recreate run; PROMPT="..." is a request to its agent.
 # REFINED=<refined.json> makes selftest and viewer use those finer shapes; extra arguments go to world_viewer.py
 # (e.g. viewer --free chair_3 8 0.6 0.1 sets that object free). FREE=<free.txt of interact> sets its objects free.
 set -euo pipefail
@@ -146,9 +147,10 @@ CONFIG
         { echo "mundo:    $(git -C Mundo rev-parse HEAD)"; echo "repo:     $(git rev-parse HEAD)"
           echo "boxer:    $(git -C "$BOXER" rev-parse HEAD)"
           [ -d "$PI3/.git" ] && echo "pi3:      $(git -C "$PI3" rev-parse HEAD)"
-          echo "world:    $WORLD"; machine_info; } > "$RUN/provenance.txt"
+          echo "world:    $WORLD"; echo "prompt:   ${PROMPT:-}"; machine_info; } > "$RUN/provenance.txt"
         mundo --gpu --env-file "$WS/secrets/claude.env" -- python "$REPO_DIR/scripts/mundo/recreate.py" \
-            --images "$WORLD/images" "${cameras[@]}" --config "$RUN/mundo_config.json" --out "$RUN"
+            --images "$WORLD/images" "${cameras[@]}" --config "$RUN/mundo_config.json" --out "$RUN" \
+            ${PROMPT:+--prompt "$PROMPT"}
         echo "viewer with the new world: WORLD=$RUN/world OUT=$RUN $0 viewer"
         ;;
     egg)
@@ -166,9 +168,11 @@ CONFIG
         if [ -n "${VIEWS:-}" ]; then
             trajectory=$OUT/trajectory.json
             # shellcheck disable=SC2086  # VIEWS is a list
-            mundo python "$REPO_DIR/scripts/mundo/views_trajectory.py" --world "$WORLD" --views $VIEWS --out "$trajectory"
+            mundo python "$REPO_DIR/scripts/mundo/views_trajectory.py" --world "$WORLD" --views $VIEWS \
+                --chunks "${CHUNKS:-1}" --out "$trajectory"
         fi
-        mundo python -m mundo preview --world "$WORLD" --trajectory "$trajectory" ${HFOV:+--hfov "$HFOV"} --out "$OUT"
+        mundo python -m mundo preview --world "$WORLD" --trajectory "$trajectory" ${HFOV:+--hfov "$HFOV"} \
+            --chunks "${CHUNKS:-1}" --out "$OUT"
         ;;
     selftest)
         mundo python "$REPO_DIR/scripts/mundo/world_viewer.py" --world "$WORLD" --out "$OUT" --selftest "${refined[@]}" "${free[@]}" "${@:2}"
@@ -192,5 +196,5 @@ CONFIG
         echo "viewer: REFINED=$RUN/refined.json FREE=$RUN/free.txt WORLD=$WORLD OUT=$RUN $0 viewer"
         ;;
     *)
-        sed -n '2,25p' "$0"; exit 1 ;;
+        sed -n '2,26p' "$0"; exit 1 ;;
 esac
