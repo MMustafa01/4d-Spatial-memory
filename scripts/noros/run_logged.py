@@ -35,6 +35,19 @@ import time
 from pathlib import Path
 
 DAAAM_ROOT = Path(os.environ.get("DAAAM_ROOT", "/opt/ros2_ws/src/daaam"))
+
+# DAAAM's own entry point, imported at module level on purpose (bug found in job 29737355, 28 Dec 2026):
+# DAAAM starts its assignment/grounding workers with multiprocessing "spawn", and a spawned child re-imports
+# the __main__ script (this file) before unpickling the worker. run_pipeline imports daaam.pipeline before
+# daaam.assignment; without that order the child hits a circular import (daaam.assignment.schemas ->
+# daaam.pipeline -> orchestrator -> daaam.assignment.schemas) and dies, so nothing gets captioned and the
+# parent hangs at exit on the dead worker's queue. Skipped only where DAAAM is absent (laptop tests).
+_RP_PATH = DAAAM_ROOT / "scripts" / "run_pipeline.py"
+if _RP_PATH.exists():
+    sys.path.insert(0, str(_RP_PATH.parent))
+    import run_pipeline as rp   # noqa: E402  (run unchanged in main())
+else:
+    rp = None
 FIELDS = ["frame", "source_index", "timestamp", "segment_ms", "track_ms", "process_ms",
           "detections", "tracks", "new_tracks", "gone_tracks"]
 
@@ -143,8 +156,8 @@ def main():
     if rest and rest[0] == "--":
         rest = rest[1:]
 
-    sys.path.insert(0, str(DAAAM_ROOT / "scripts"))
-    import run_pipeline as rp   # DAAAM's own entry point, run unchanged below
+    if rp is None:
+        sys.exit(f"ERROR: no {_RP_PATH} (set DAAAM_ROOT)")
 
     state = {}
     base_coda = rp.CodaDataset
