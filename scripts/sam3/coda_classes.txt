@@ -1,0 +1,61 @@
+# Text prompts for SAM 3.1: CODa's 3D bounding-box classes (coda-devkit helpers BBOX_CLASS_TO_ID), lower case,
+# without 'Other', 'None' and the occlusion levels 'Light'/'Medium'. 'Pedestrian' is prompted as 'person'.
+# One line per class: <CODa class>|<prompt>
+Car|car
+Pedestrian|person
+Bike|bike
+Motorcycle|motorcycle
+Golf Cart|golf cart
+Truck|truck
+Scooter|scooter
+Tree|tree
+Traffic Sign|traffic sign
+Canopy|canopy
+Traffic Light|traffic light
+Bike Rack|bike rack
+Bollard|bollard
+Construction Barrier|construction barrier
+Parking Kiosk|parking kiosk
+Mailbox|mailbox
+Fire Hydrant|fire hydrant
+Freestanding Plant|freestanding plant
+Pole|pole
+Informational Sign|informational sign
+Door|door
+Fence|fence
+Railing|railing
+Cone|traffic cone
+Chair|chair
+Bench|bench
+Table|table
+Trash Can|trash can
+Newspaper Dispenser|newspaper dispenser
+Room Label|room label
+Stanchion|stanchion
+Sanitizer Dispenser|sanitizer dispenser
+Condiment Dispenser|condiment dispenser
+Vending Machine|vending machine
+Emergency Aid Kit|emergency aid kit
+Fire Extinguisher|fire extinguisher
+Computer|computer
+Television|television
+Horse|horse
+Pickup Truck|pickup truck
+Delivery Truck|delivery truck
+Service Vehicle|service vehicle
+Utility Vehicle|utility vehicle
+Fire Alarm|fire alarm
+ATM|atm
+Cart|cart
+Couch|couch
+Traffic Arm|traffic arm
+Wall Sign|wall sign
+Floor Sign|floor sign
+Door Switch|door switch
+Emergency Phone|emergency phone
+Dumpster|dumpster
+Vacuum Cleaner|vacuum cleaner
+Segway|segway
+Bus|bus
+Skateboard|skateboard
+Water Fountain|water fountain
