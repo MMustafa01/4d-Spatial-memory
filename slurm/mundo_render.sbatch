@@ -13,6 +13,8 @@
 #   git show $C:slurm/mundo_render.sbatch | REPO_COMMIT=$C sbatch [--dependency=afterok:<weights job>]
 # Options (env): SCENE (folder with world/ and trajectory.json; default the EGG kitchen, empty = only the test),
 # CHUNKS (2), HFOV (60), TEST (1; 0 skips the office test), STEPS (32), SEED (42).
+# PREPARE_ONLY=1 stops before the video model: a quick test of the captioner and the split text encoder on 2 GPUs,
+#   ... | REPO_COMMIT=$C PREPARE_ONLY=1 sbatch --partition=mlgpu_devel --gres=gpu:a40:2 --time=00:30:00
 # Results: $WS/runs/mundo/render/<date>_<job>/{office,<scene>}/{video,proxy}.mp4
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
@@ -54,10 +56,11 @@ nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,nohea
 nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used,power.draw --format=csv -l 2 > "$RUN_DIR/gpu.csv" &
 SMI_PID=$!
 
+# USE_HUB_KERNELS=NO: transformers otherwise downloads and runs extra GPU code when a model is loaded.
 inside() { apptainer exec --nv --bind "$WS" --bind "$XDG" \
-    --env PYTHONPATH="$MUNDO",HF_HUB_OFFLINE=1,XDG_RUNTIME_DIR="$XDG" "$IMG" "$@"; }
+    --env PYTHONPATH="$MUNDO",HF_HUB_OFFLINE=1,USE_HUB_KERNELS=NO,XDG_RUNTIME_DIR="$XDG" "$IMG" "$@"; }
 
-check() { inside timeout -k 10 180 python -m torch.distributed.run --standalone --nproc_per_node=4 "$P/nccl_check.py"; }
+check() { inside timeout -k 10 180 python -m torch.distributed.run --standalone --nproc_per_node="$SLURM_GPUS_ON_NODE" "$P/nccl_check.py"; }
 if ! check; then
     echo "GPU-to-GPU transfers failed; trying without them (NCCL_P2P_DISABLE=1)"
     export NCCL_P2P_DISABLE=1
@@ -75,7 +78,7 @@ render() {   # name, then mundo's arguments
         tail -40 "$RUN_DIR/$name"/work-*/sampler.log 2>/dev/null || true
         exit 1
     fi
-    grep -E "text encoder|finished|chunks" "$RUN_DIR/$name.log" || true
+    grep -E "text encoder|prepared|finished|chunks" "$RUN_DIR/$name.log" || true
 }
 
 T=$MUNDO/examples/assets/office

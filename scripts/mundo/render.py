@@ -3,6 +3,7 @@
 MiniMax-H3's text encoder needs 51.5 GB, more than one A40 has (48 GB). This runs Mundo's own command unchanged, except
 that the encoder's layers are spread over two GPUs: the first SPLIT layers on cuda:0, the rest on cuda:1. The numbers
 it computes are the same. Everything else (arguments, pipeline, sampler) is Mundo's.
+PREPARE_ONLY=1 stops before the video model (a test that needs only two GPUs).
 
   PYTHONPATH=<Mundo> python scripts/mundo/render.py render --config CONFIG --world WORLD --trajectory T.json --out OUT
 """
@@ -60,9 +61,22 @@ def patch():
     conditions.load_h3_text_encoder = load_split
 
 
+def stop_before_sampling():
+    import mundo.render.pipeline as pipeline
+
+    def stop(out, *args, **kwargs):
+        peak = [f"{torch.cuda.max_memory_allocated(d) / 1e9:.1f} GB" for d in range(torch.cuda.device_count())]
+        print(f"prepared, not sampled: {out}; peak {' + '.join(peak)}", flush=True)
+        sys.exit(0)  # Mundo keeps the work folder
+
+    pipeline.sample = stop
+
+
 if __name__ == "__main__":
     import mundo  # noqa: F401  (selects Mesa before MuJoCo loads)
     from mundo.cli import main
 
     patch()
+    if os.environ.get("PREPARE_ONLY") == "1":
+        stop_before_sampling()
     main(sys.argv[1:])
