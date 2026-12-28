@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Laptop test of run_logged.py without DAAAM or a GPU: StridedDataset and FrameLog on stand-ins.
+
+  /usr/bin/python3 scripts/noros/test_run_logged.py
+"""
+import csv
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from run_logged import StridedDataset, FrameLog
+
+
+class FakeDataset:
+    def __init__(self, n):
+        self.n = n
+    def __len__(self):
+        return self.n
+    def __getitem__(self, i):
+        if not 0 <= i < self.n:
+            raise IndexError(i)
+        return SimpleNamespace(timestamp=1000.0 + 0.1 * i, index=i)
+    def validate(self):
+        return True
+
+
+class FakeOrchestrator:
+    """Same call pattern as PipelineOrchestrator.process_frame: segment, then update."""
+    def __init__(self, tracks_per_frame):
+        self.frame_count = 0
+        self.tracks_per_frame = tracks_per_frame
+        self.segmentation_service = SimpleNamespace(segment=lambda img: (np.zeros((len(img), 6)), []))
+        self.tracking_service = SimpleNamespace(update=self._update)
+    def _update(self, dets, img):
+        ids = self.tracks_per_frame[self.frame_count - 1]
+        return np.array([[0, 0, 1, 1, i, 0.9, 0, 0] for i in ids]) if ids else np.zeros((0, 8))
+    def process_frame(self, frame):
+        self.frame_count += 1
+        dets, masks = self.segmentation_service.segment([0] * (3 + self.frame_count))
+        self.tracking_service.update(dets, None)
+        return "label", "color"
+
+
+def main():
+    d = StridedDataset(FakeDataset(10), 3)
+    assert len(d) == 4 and [d[i].index for i in range(4)] == [0, 3, 6, 9]
+    assert d.validate() and d.last_source_index == 9
+    try:
+        d[4]; raise AssertionError("no IndexError")
+    except IndexError:
+        pass
+    assert len(StridedDataset(FakeDataset(10), 1)) == 10 and len(StridedDataset(FakeDataset(9), 4)) == 3
+
+    tracks = [[1, 2], [1, 2, 3], [2, 3], [], [2, 4]]
+    orch = FakeOrchestrator(tracks)
+    data = StridedDataset(FakeDataset(10), 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "per_frame.csv"
+        log = FrameLog(orch, data, path)
+        for i in range(len(data)):
+            assert orch.process_frame(data[i]) == ("label", "color")
+        log.close()
+        rows = list(csv.DictReader(open(path)))
+    assert [int(r["frame"]) for r in rows] == [1, 2, 3, 4, 5]
+    assert [int(r["source_index"]) for r in rows] == [0, 2, 4, 6, 8]
+    assert [float(r["timestamp"]) for r in rows] == [1000.0, 1000.2, 1000.4, 1000.6, 1000.8]
+    assert [int(r["detections"]) for r in rows] == [4, 5, 6, 7, 8]
+    assert [int(r["tracks"]) for r in rows] == [2, 3, 2, 0, 2]
+    assert [int(r["new_tracks"]) for r in rows] == [2, 1, 0, 0, 1]
+    assert [int(r["gone_tracks"]) for r in rows] == [0, 0, 1, 2, 0]
+    assert all(float(r[k]) >= 0 for r in rows for k in ("segment_ms", "track_ms", "process_ms"))
+    print("run_logged tests OK")
+
+
+if __name__ == "__main__":
+    main()

@@ -20,6 +20,13 @@
 #   C=$(git rev-parse origin/feature/noros-runner)
 #   git show $C:slurm/noros_run.sbatch | CODA_ROOT=$WS/data/coda/segments/seq3_9400_11799 \
 #       RUN_TAG=_seg9400-11799 SEQ=3 REPO_COMMIT=$C sbatch
+# Since step 0 of the lookup-table plan (28 Dec 2026) it runs DAAAM through scripts/noros/run_logged.py,
+# which calls run_pipeline.py's main() unchanged and adds a per-frame log (<DAAAM output>/per_frame.csv)
+# and a frame stride. Sweep settings, all optional (defaults = the baseline):
+#   STRIDE=2|4                         every 2nd / 4th frame
+#   SAM_MODEL=fastsam/FastSAM-s-640x480.engine   another segmenter engine in checkpoints/
+#   SET="tracking.with_reid=false ..."  DAAAM config overrides (run_pipeline.py --config-overrides)
+# Name the run with RUN_TAG (e.g. _seg9400-11799_stride2).
 set -euo pipefail
 SEQ=${SEQ:-${1:-0}}   # SEQ=... when the script comes on stdin (no positional args then)
 cd "$SLURM_SUBMIT_DIR"
@@ -32,31 +39,36 @@ PYEXT=$WS/pyext/$TAG
 CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}
 CK=$WS/checkpoints
 RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}_noros_${SLURM_JOB_ID}
+STRIDE=${STRIDE:-1}; SAM_MODEL=${SAM_MODEL:-}; SET=${SET:-}
 
 for f in "$PYEXT/hydra_python/__init__.py" "$CK/fastsam/FastSAM-x-640x480.engine" \
          "$CK/reid_weights/clip_general.engine" "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt"; do
     test -s "$f" || { echo "ERROR: missing $f"; exit 1; }
 done
+[ -z "$SAM_MODEL" ] || test -s "$CK/$SAM_MODEL" || { echo "ERROR: missing $CK/$SAM_MODEL (slurm/export_fastsam_s.sbatch)"; exit 1; }
 
 mkdir -p "$RUN_DIR"/{output,logs,provenance}
 P=$RUN_DIR/provenance
 echo "$REPO_COMMIT" > "$P/repo_commit.txt"
 git -C "$REPO_DIR" show "$REPO_COMMIT:scripts/noros/pipeline_config_coda.yaml" > "$P/pipeline_config_input.yaml"
 git -C "$REPO_DIR" show "$REPO_COMMIT:slurm/noros_run.sbatch" > "$P/noros_run.sbatch"
-echo "noros (scripts/run_pipeline.py, every frame)" > "$P/runner.txt"
+git -C "$REPO_DIR" show "$REPO_COMMIT:scripts/noros/run_logged.py" > "$P/run_logged.py"
+echo "noros (scripts/noros/run_logged.py -> DAAAM scripts/run_pipeline.py)" > "$P/runner.txt"
+printf "STRIDE=%s\nSAM_MODEL=%s\nSET=%s\n" "$STRIDE" "$SAM_MODEL" "$SET" > "$P/settings.txt"
 cp "$WS/images/$TAG.build_info.txt" "$WS/images/$TAG.repos.lock.yaml" "$P/" 2>/dev/null || true
 cp "$PYEXT/BUILD_INFO.txt" "$P/hydra_python_BUILD_INFO.txt"
-cp "$CK/ENGINES_INFO.txt" "$P/"
+cp "$CK"/ENGINES_INFO*.txt "$P/"
 cp "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt" "$P/depth_INFO.txt"
 printf "CODA_ROOT=%s\n" "$CODA_ROOT" > "$P/data_paths.txt"
 [ -f "$CODA_ROOT/SEGMENT_INFO.txt" ] && cp "$CODA_ROOT/SEGMENT_INFO.txt" "$P/"
 
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache
-export RUN_DIR CODA_ROOT SEQ PYEXT P
+export RUN_DIR CODA_ROOT SEQ PYEXT P STRIDE SAM_MODEL SET
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG; repo $REPO_COMMIT"
 echo "run dir  : $RUN_DIR"
 echo "data     : $CODA_ROOT, seq $SEQ"
+echo "settings : stride $STRIDE, sam_model ${SAM_MODEL:-config default}, overrides ${SET:-none}"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 1 > "$RUN_DIR/gpu.csv" &
 SMI_PID=$!
@@ -73,14 +85,17 @@ set -euo pipefail
 export PYTHONPATH=$PYEXT:${PYTHONPATH:-}
 SHARE=$(ros2 pkg prefix daaam_ros)/share/daaam_ros/config
 cd /opt/ros2_ws/src/daaam
-python3 scripts/run_pipeline.py "$CODA_ROOT" \
+EXTRA=()
+[ -n "$SAM_MODEL" ] && EXTRA+=(--sam-model "$SAM_MODEL")
+[ -n "$SET" ] && { read -ra OVR <<< "$SET"; EXTRA+=(--config-overrides "${OVR[@]}"); }
+python3 "$P/run_logged.py" --stride "$STRIDE" -- "$CODA_ROOT" \
     --config "$P/pipeline_config_input.yaml" \
     --dataset-type CodaDataset --dataset-name coda \
     --sequence "$SEQ" --camera-id cam0 --depth-source 3d_raw_estimated \
     --hydra-config-path "$SHARE/hydra_config/coda_dataset_khronos.yaml" \
     --semantic-config "$SHARE/labels_pseudo.yaml" \
     --labelspace-path "$SHARE/labels_pseudo.yaml" --labelspace-colors "$SHARE/labels_pseudo.csv" \
-    --zmq-url none --no-progress --verbose' > "$RUN_DIR/logs/run_pipeline.log" 2>&1
+    --zmq-url none --no-progress --verbose "${EXTRA[@]}"' > "$RUN_DIR/logs/run_pipeline.log" 2>&1
 RC=$?
 set -e
 echo "run_pipeline exit code $RC, wall time $(( ($(date +%s) - START) / 60 )) min"
@@ -92,4 +107,6 @@ echo; echo "outputs:"
 find "$RUN_DIR/output" -maxdepth 3 \( -name 'dsg*.json' -o -name '*.yaml' -o -name '*.csv' -o -name '*.json' \) -printf '  %8k KB  %P\n' | sort -k3
 DSG=$(find "$RUN_DIR/output" -name 'dsg.json' -not -path '*hydra_output*' | head -1)
 [ -n "$DSG" ] || { echo "ERROR: no dsg.json written"; exit 1; }
+PF=$(find "$RUN_DIR/output" -name per_frame.csv | head -1)
+[ -n "$PF" ] && echo "per-frame log: $PF ($(( $(wc -l < "$PF") - 1 )) frames)" || echo "WARNING: no per_frame.csv"
 echo; echo "DONE: $RUN_DIR, $(date)"
