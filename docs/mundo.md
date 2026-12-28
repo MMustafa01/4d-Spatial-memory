@@ -73,6 +73,8 @@ The settings file for each run is written to `<run>/mundo_config.json` with this
 | `WORLD=<run>/world OUT=<run> VIEWS="0 3 6 9" HFOV=60 scripts/docker/mundo.sh preview` | Proxy video along the robot's own way into the kitchen, sped up to 5.2 s |
 | `... VIEWS="0 3 6 9 32 33 34 36 38" CHUNKS=2 HFOV=60 ... preview` | The same, then a turn to the big table (8.9 s) |
 
+`RUN=<run> scripts/docker/mundo.sh finish` makes the world of a `LOOP=paper` run that stopped with "ended the editing session without inspecting the scene" (tool calls used up).
+
 `PROMPT="..."` with `recreate` passes a request to the agent, e.g. to give the kettles their own boxes.
 
 ## Physical interaction from an instruction (GPU, Claude)
