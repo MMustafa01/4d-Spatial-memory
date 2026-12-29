@@ -6,9 +6,9 @@ Python (numpy, scipy ≥ 1.9 for `milp`, matplotlib, PyYAML). Run from the repos
 | Step | Script | Input | Output | Runtime |
 |---|---|---|---|---|
 | A | `a_pose_screen.py` | poses of the 7 OC-NaVQA sequences (0, 3, 4, 6, 16, 21, 22; `--seqs 0-22` for all) | `results/a/summary.{csv,md}`, `results/a/windows/seq<n>.csv` | ~1.5 min |
-| B | `b_seq0_headroom.py` | seq 0 run `corrections.yaml` + seq 0 pose timestamps | `results/b/*` | ~15–25 min (integer programs) |
-| B | `plot_recall.py` | `results/b` | `results/b/recall_vs_frames.png` | seconds |
-| C | `c_segments.py` | `results/a/windows`, B's `new_objects_per_window.csv` | `results/c/segments.csv` | seconds |
+| B1 | `b_seq0_headroom.py` | seq 0 run `corrections.yaml` + seq 0 pose timestamps | `results/b/*` | ~15–25 min (integer programs) |
+| B2 | `plot_recall.py` (only plots B1's numbers) | `results/b` | `results/b/recall_vs_frames.png` | seconds |
+| C | `c_segments.py` | `results/a/windows`, B1's `new_objects_per_window.csv` | `results/c/segments.csv` | seconds |
 
 ```
 python3 analysis/a_pose_screen.py --overview-dir ../overview --out analysis/results/a
@@ -28,7 +28,19 @@ takes precedence. Overlap is measured against the previous sequence on the same 
 `meta/coda_locations.json`: CODa devkit `helpers/helper_utils/locations.json` (commit in `meta/coda_locations.SOURCE`).
 
 Every threshold is a command-line parameter (`--help`). Caveats are in each script's docstring; the main
-one: B's simulator keeps track identities across skipped frames, so it overstates what skipping keeps.
+one: B1's simulator keeps track identities across skipped frames, so it overstates what skipping keeps.
+
+## Other results folders
+
+Outputs copied to the laptop. Their scripts are not on `main` yet (30 Dec 2026), and these folders are ignored by git (`.gitignore`).
+
+| Folder | What | Made by |
+|---|---|---|
+| `results/d/<run a>_vs_<run b>/`, `results/d/seq3_*noise*/` | objects of two seq 3 runs matched by 3D position: run-to-run noise, ROS vs no-ROS runner, stride 2 / stride 4 / FastSAM-s vs the reference run (`windows.csv`, `pairs.csv`, `summary.json`) | `analysis/d_run_matching.py`, branch `feature/run-matching` |
+| `results/any4d/smoke_*/` | Any4D check on a few seq 3 frames: does it run, time, GPU memory | `scripts/any4d/smoke.py`, branch `feature/any4d-signal` |
+| `results/any4d/signal_*/` | Any4D scene-flow size per frame pair, at gaps of 3 and 10 frames | `scripts/any4d/flow_signal.py`, same branch |
+| `results/any4d/compare_seq3/` | rank correlation of that signal and of the robot's motion with the objects lost per window in `results/d` (20 windows) | script not in the repository |
+| `results/sam3/*/` | SAM 3.1 masklet test on 300 seq 3 frames, one pass per class: time, GPU memory, objects | `scripts/sam3/masklets.py`, branch `feature/sam3-masklets` |
 
 ## Seq 3 QA segment (frames 9400–11799) for fast development runs
 

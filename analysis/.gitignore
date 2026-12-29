@@ -1,1 +1,5 @@
 __pycache__/
+# Results stay on the laptop, except the split question files (results/seq*/): the QA evaluation
+# on Marvin and gib087 reads them (QUESTIONS=analysis/results/seq3_segment/segment_questions.json)
+results/*
+!results/seq*/
