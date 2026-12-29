@@ -68,8 +68,15 @@ class HttpFile:
 
     def __init__(self, url):
         self.url, self.pos = url, 0
-        r = session().head(url, allow_redirects=True, timeout=60)
-        r.raise_for_status()
+        for k in range(4):      # the server is slow to answer at times; refused four times in a row = give up
+            try:
+                r = session().head(url, allow_redirects=True, timeout=60)
+                r.raise_for_status()
+                break
+            except requests.RequestException:
+                if k == 3:
+                    raise
+                time.sleep(30)
         self.size = int(r.headers["Content-Length"])
 
     def seekable(self):
