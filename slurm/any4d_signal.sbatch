@@ -7,7 +7,7 @@
 #SBATCH --time=01:30:00
 #SBATCH --output=logs/%x-%j.out
 #
-# Step B of the Any4D scene-flow signal test (28 Dec 2026): scripts/any4d/signal.py over COUNT cam0 frames
+# Step B of the Any4D scene-flow signal test (28 Dec 2026): scripts/any4d/flow_signal.py over COUNT cam0 frames
 # of a CODa folder, frame pairs at each gap in GAPS (default 3 and 10 frames = 0.3 s and 1 s at 10 Hz).
 # Default folder: segments/seq3_9400_11799, the same frames as the stride-1 reference run 29738432 and the
 # sweep runs (stride 2/4: 29746734/35, FastSAM-s). Needs slurm/any4d_setup.sbatch done (job 29748373).
@@ -35,7 +35,7 @@ mkdir -p "$RUN_DIR/out" "$P"
 TMP=/tmp/${USER}_any4ds_${SLURM_JOB_ID}; mkdir -p "$TMP"
 trap 'rm -rf "$TMP"; kill ${SMI_PID:-0} 2>/dev/null || true' EXIT
 echo "$REPO_COMMIT" > "$P/repo_commit.txt"
-for f in scripts/any4d/signal.py scripts/any4d/smoke.py slurm/any4d_signal.sbatch; do
+for f in scripts/any4d/flow_signal.py scripts/any4d/smoke.py slurm/any4d_signal.sbatch; do
     git -C "$REPO_DIR" show "$REPO_COMMIT:$f" > "$P/$(basename $f)"
 done
 cp "$OUT/BUILD_INFO.txt" "$P/any4d_BUILD_INFO.txt"
@@ -59,7 +59,7 @@ print(hf_hub_download(\"airlabshare/any4d-checkpoint\", \"any4d_4v_combined.pth\
 " | tail -1)
 read -ra G <<< "$GAPS"
 cd "$TMP"
-python3 "$P/signal.py" --src "$OUT/src" --ckpt "$CKPT" --frames-dir "$FRAMES_DIR" \
+python3 "$P/flow_signal.py" --src "$OUT/src" --ckpt "$CKPT" --frames-dir "$FRAMES_DIR" \
     --first "$FIRST" --count "$COUNT" --gaps "${G[@]}" --out "$RUN_DIR/out"
 ' > "$RUN_DIR/signal.log" 2>&1
 RC=$?
