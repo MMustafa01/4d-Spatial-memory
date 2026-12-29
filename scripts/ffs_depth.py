@@ -92,10 +92,12 @@ def save(path, mm):
 
 
 def run_depth(a, src, model):
-    frames = sorted(src.names["cam0"])
-    if not frames or frames != sorted(src.names["cam1"]) or frames != list(range(len(frames))):
+    frames, right = sorted(src.names["cam0"]), set(src.names["cam1"])
+    if not frames or frames != list(range(len(frames))) or not right.issuperset(frames):
         sys.exit(f"ERROR: seq {a.seq}: cam0 and cam1 don't both have frames 0..N-1 "
-                 f"({len(frames)} and {len(src.names['cam1'])} images)")
+                 f"({len(frames)} and {len(right)} images)")
+    if len(right) > len(frames):     # seq 21: 13 more, named by raw timestamp instead of frame number
+        print(f"seq {a.seq}: ignoring {len(right) - len(frames)} cam1 images without a cam0 frame")
     out = a.out / "cam0" / a.seq
     out.mkdir(parents=True, exist_ok=True)
     target = lambda f: out / f"depth_cam0_{a.seq}_{f}.png"

@@ -4,7 +4,7 @@
   build      make the folder that DAAAM-ROS's coda_loader reads as one CODa sequence
   check-bag  compare a finished bag with that folder: camera values, camera position on the robot, frame count
 
-Two things the plain CODa files get wrong for DAAAM-ROS (no change to DAAAM needed):
+Three things the plain CODa files get wrong for DAAAM-ROS (no change to DAAAM needed):
   * Calibration. The images in 2d_rect/ are rectified, but CODa's camera_matrix and os1->cam0 transform are those
     of the raw camera. The loader prefers calib_cam0_undist_intrinsics.yaml and calib_os1_to_cam0_undist.yaml and,
     as CODa ships neither, fell back to the raw values (all our bags before 27 Dec 2026): focal length ~5 % too
@@ -12,6 +12,10 @@ Two things the plain CODa files get wrong for DAAAM-ROS (no change to DAAAM need
       camera matrix = left 3x3 of cam0's projection_matrix, no distortion
       transform     = rectification_matrix x (os1->cam0)
     and checked: their product must equal the projection_matrix in CODa's calib_os1_to_cam0.yaml.
+  * Poses. poses/dense_global/<seq>.txt in the small CODa_vslam zips is another version than in the original
+    sequences/<seq>.zip: up to 12.6 m apart (seq 6), and the OC-NaVQA positions fit the original (28 Dec 2026).
+    A small zip is therefore only accepted together with --poses, the file from the original zip:
+      coda_remote_extract.py --seq <N> --include '^poses/dense_global/<N>\\.txt$'
   * Depth. The loader only knows the folder name 3d_raw_estimated, so that is a link to the FFS depth.
 
 The loader pairs images, depth and timestamps by position in the sorted list, so build stops unless all three
@@ -86,7 +90,7 @@ def unpack(path, seq, out, workers):
             if n.startswith(f"2d_rect/cam0/{seq}/") and n.endswith((".jpg", ".png")):
                 jobs.append((i, imgs / (Path(n).stem + ".png")))
             elif n.startswith(f"calibrations/{seq}/") and n.endswith(".yaml") or \
-                    n in (f"timestamps/{seq}.txt", f"poses/dense_global/{seq}.txt"):
+                    n == f"timestamps/{seq}.txt":
                 (out / n).parent.mkdir(parents=True, exist_ok=True)
                 jobs.append((i, out / n))
     with ThreadPoolExecutor(workers) as ex:
@@ -106,7 +110,10 @@ def build(a):
     if info.exists():
         print(f"{out} is complete:\n{info.read_text()}")
         return
+    if src.is_file() and not a.poses:
+        raise SystemExit("ERROR: the poses in the small zips are not CODa's original ones; give --poses")
     out.mkdir(parents=True, exist_ok=True)
+    pose_file = out / "poses/dense_global" / f"{seq}.txt"
     if src.is_file():
         unpack(src, seq, out, a.workers)
     else:
@@ -117,10 +124,13 @@ def build(a):
         (out / "calibrations" / seq).mkdir(parents=True, exist_ok=True)
         for f in (src / "calibrations" / seq).glob("*.yaml"):
             shutil.copyfile(f, out / "calibrations" / seq / f.name)
+    if a.poses:
+        pose_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(a.poses, pose_file)
     link(a.ffs.resolve(), out / "3d_raw_estimated")
 
     ts = np.loadtxt(out / "timestamps" / f"{seq}.txt", ndmin=1)
-    poses = np.loadtxt(out / "poses/dense_global" / f"{seq}.txt")
+    poses = np.loadtxt(pose_file)
     want = set(range(len(ts)))
     for what, d in (("images", "2d_rect"), ("depth maps", "3d_raw_estimated")):
         have = [frame_no(p.name) for p in (out / d / "cam0" / seq).glob("*.png")]
@@ -130,7 +140,7 @@ def build(a):
     raw, K = write_calibration(out / "calibrations" / seq)
     text = (f"CODa sequence {seq}, whole: {len(ts)} frames, cam0\nimages:      {src}\ndepth:       {a.ffs.resolve()}\n"
             f"calibration: rectified, fx {K[0, 0]:.2f} (raw camera: {raw[0, 0]:.2f}), checked against CODa's projection matrix\n"
-            f"poses:       dense_global; {(gap > 1e-3).sum()} frames without a pose at their time (largest gap {gap.max():.3f} s)\n")
+            f"poses:       dense_global from {(a.poses or src).resolve()}; {(gap > 1e-3).sum()} frames without a pose at their time (largest gap {gap.max():.3f} s)\n")
     info.write_text(text)
     print(text)
 
@@ -179,6 +189,7 @@ def main():
     p.add_argument("--seq", required=True)
     p.add_argument("--out", required=True, type=Path, help="the folder to build, or the one the bag was made from")
     p.add_argument("--images", type=Path, help="small CODa zip, or an extracted CODa folder (then linked)")
+    p.add_argument("--poses", type=Path, help="dense_global file of the original sequences/<seq>.zip; needed with a small zip")
     p.add_argument("--ffs", type=Path, help="folder holding cam0/<seq>/ of the FFS depth")
     p.add_argument("--bag", type=Path)
     p.add_argument("--workers", type=int, default=8)
