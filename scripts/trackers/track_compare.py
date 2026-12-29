@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""Offline comparison of trackers for DAAAM's front end on a CODa clip (29 Dec 2026).
+
+Question: can FastSAM run on keyframes only, with a cheaper or better tracker carrying the masks in between,
+instead of FastSAM + BoT-SORT on every frame? TRACKGRAPH (arXiv 2609.31005) does this with DINOv3 features at a fixed
+interval on static indoor scenes; here on CODa, with moving objects. DAAAM itself is not run or changed: its FastSAM
+and BoT-SORT services are called with its own config, nothing is captioned and no map is built.
+
+Methods (--methods), all fed by the same FastSAM masks:
+  botsort   DAAAM's tracker: FastSAM and BoT-SORT on every frame (the reference)
+  warp      no network: masks moved with the known poses and depth, assuming a static scene (CPU, numpy)
+  dino      masks carried by DINOv3 patch similarity (TRACKGRAPH's idea; it does not publish the settings of this
+            step, so the ones of DINO's video segmentation test are used)
+  sam1k     SAM 2.1 B+ with SAM1K's windowed attention, prompted with the FastSAM masks
+  sam21     the same weights without windows = the official SAM 2.1 tracker (optional, slower)
+All but botsort run at every keyframe interval in --intervals. At a keyframe the carried masks are matched with the
+new FastSAM masks (track_core.run_keyframed).
+
+  python3 track_compare.py $CODA_ROOT --seq 4 --first 6630 --count 400 --boxes $BOXES --out DIR \\
+      --sam-checkpoint sam2.1_hiera_base_plus.pt
+
+$CODA_ROOT is a folder as DAAAM reads it (2d_rect, 3d_raw_estimated, calibrations with the _undist files, poses,
+timestamps), --boxes the folder with CODa's 3d_bbox_os1_<seq>_<frame>.json files. Without --boxes there are no
+identity scores. Needs the DAAAM image; dino: timm; sam1k, sam21: the sam1k and sam2 packages.
+
+Output in --out (written after every run, so a timeout keeps the finished ones):
+  results.csv     one row per method and interval:
+      ms_per_frame = segment_ms (FastSAM, spread over all frames) + track_ms (tracker and keyframe matching)
+      peak_gpu_gb: PyTorch only; FastSAM's TensorRT memory is not in it
+      seg_recall, seg_iou: share of FastSAM's masks that some track covers with IoU >= 0.5, and the mean best IoU.
+          Only frames between keyframes count for the keyframe methods, all frames for botsort
+      for all / moving / static annotated objects (moving: the box centre travels > 1 m): objects, coverage (share
+      of the visible frames with a track on the object), switches, tracks_per_object, id_recall
+  per_frame.csv   costs and track count per frame          objects.csv   the scores per annotated object
+  overlay_<frame>.jpg   the same frame for every method    settings.json
+Image loading is not timed. The first use of each model is a warm-up and not timed either.
+"""
+import argparse
+import csv
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import track_core as tc
+
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
+GROUPS = ("all", "moving", "static")
+SCORES = ("objects", "coverage", "switches", "tracks_per_object", "id_recall")
+
+
+def clock():
+    if DEV == "cuda":
+        torch.cuda.synchronize()
+    return time.perf_counter()
+
+
+# ---------------------------------------------------------------- data
+
+class Clip:
+    """Frames first .. first+count-1 of a CODa folder, read with DAAAM's own loader and kept in memory."""
+
+    def __init__(self, root, seq, first, count):
+        from daaam.datasets import CodaDataset
+        ds = CodaDataset(Path(root), sequence=seq, compute_velocities=False)
+        if first + count > len(ds):
+            sys.exit(f"ERROR: sequence {seq} has {len(ds)} frames, asked for {first}..{first + count - 1}")
+        # The loader goes by position in the sorted list; make sure that is the CODa frame number.
+        self.paths = ds.image_paths["cam0"][first:first + count]
+        numbers = [int(p.stem.rsplit("_", 1)[1]) for p in self.paths]
+        if numbers != list(range(first, first + count)):
+            sys.exit(f"ERROR: image {first} in the list is CODa frame {numbers[0]}; frames missing in the folder?")
+        self.first, self.K = first, np.asarray(ds.calibrations["cam0"]["intrinsics"], float)
+        self.T_cam_os1 = np.asarray(ds.os1_to_cam_transforms["cam0"], float)
+        self.rgb, self.depth, self.T_world_cam, self.T_world_os1 = [], [], [], []
+        for i in range(first, first + count):
+            f = ds[i]
+            if f.depth_image is None or f.transform is None:
+                sys.exit(f"ERROR: no depth or pose for frame {i}")
+            if f.depth_image.shape != f.rgb_image.shape[:2]:
+                sys.exit(f"ERROR: depth {f.depth_image.shape} and image {f.rgb_image.shape[:2]} differ in size")
+            self.rgb.append(f.rgb_image)
+            self.depth.append(f.depth_image)
+            self.T_world_cam.append(tc.pose7_to_matrix(f.transform))
+            xyz, quat = ds.get_raw_os1_pose(i)
+            self.T_world_os1.append(tc.pose7_to_matrix(np.concatenate([xyz, quat])))
+
+    def __len__(self):
+        return len(self.rgb)
+
+
+def load_boxes(folder, seq, clip, max_range, min_pixels):
+    """Visible pixels of every annotated object per clip frame (None: frame not annotated), and the moving ones."""
+    objects, path = [], {}
+    for t in range(len(clip)):
+        f = Path(folder) / f"3d_bbox_os1_{seq}_{clip.first + t}.json"
+        if not f.exists():
+            objects.append(None)
+            continue
+        seen = {}
+        for b in json.loads(f.read_text())["3dbbox"]:
+            centre = clip.T_world_os1[t] @ [b["cX"], b["cY"], b["cZ"], 1.0]
+            path.setdefault(b["instanceId"], []).append(centre[:3])
+            px = tc.box_pixels(b, clip.depth[t], clip.K, clip.T_cam_os1, max_range)
+            if px is not None and len(px) >= min_pixels:
+                seen[b["instanceId"]] = px
+        objects.append(seen)
+    if all(o is None for o in objects):
+        sys.exit(f"ERROR: no 3d_bbox_os1_{seq}_<frame>.json for this clip in {folder}")
+    moving = {k for k, p in path.items() if np.linalg.norm(np.array(p) - p[0], axis=1).max() > 1.0}
+    return objects, moving
+
+
+class Segments:
+    """FastSAM masks of every clip frame, computed once with DAAAM's service and timed one by one."""
+
+    def __init__(self, clip, cfg):
+        from daaam.segmentation import SegmentationService
+        service = SegmentationService(cfg.segmentation)
+        service.warmup()
+        service.segment(clip.rgb[0])
+        self.shape, self.dets, self.packed, self.ms, self.lab = clip.rgb[0].shape[:2], [], [], [], []
+        for img in clip.rgb:
+            t = clock()
+            dets, masks = service.segment(img)
+            self.ms.append((clock() - t) * 1000)
+            masks = np.array(masks, bool).reshape(-1, *self.shape)
+            self.dets.append(np.asarray(dets, np.float32).reshape(-1, 6))
+            self.packed.append(np.packbits(masks.reshape(len(masks), -1), axis=1))
+            self.lab.append(tc.paint(masks, range(1, len(masks) + 1), self.shape).astype(np.uint16))
+        if not sum(len(d) for d in self.dets):      # the service logs errors and returns nothing instead of raising
+            sys.exit("ERROR: FastSAM found nothing in the whole clip; see its log lines above")
+
+    def masks(self, t):
+        n = self.shape[0] * self.shape[1]
+        return np.unpackbits(self.packed[t], axis=1, count=n).astype(bool).reshape(-1, *self.shape)
+
+
+# ---------------------------------------------------------------- propagation: call(k0, k1, lab) -> labs, ms
+
+class Warp:
+    def __init__(self, clip, a):
+        self.clip, self.step = clip, a.warp_step
+
+    def __call__(self, k0, k1, lab):
+        c, labs, ms = self.clip, [], []
+        for t in range(k0 + 1, k1 + 1):
+            t0 = time.perf_counter()
+            T = np.linalg.inv(c.T_world_cam[k0]) @ c.T_world_cam[t]
+            labs.append(tc.warp_labels(lab, c.depth[k0], c.depth[t], c.K, T, step=self.step))
+            ms.append((time.perf_counter() - t0) * 1000)
+        return labs, ms
+
+
+class Dino:
+    """Every patch takes the labels of its most similar patches in the keyframe and the last few frames."""
+    PATCH = 16
+
+    def __init__(self, clip, a):
+        import timm
+        self.clip, self.context, self.radius = clip, a.dino_context, a.dino_radius
+        self.topk, self.temp = a.dino_topk, a.dino_temperature
+        self.net = timm.create_model(a.dino_model, pretrained=not a.dino_random, num_classes=0).to(DEV).eval()
+        self.H, self.W = clip.rgb[0].shape[:2]
+        s = a.dino_size / min(self.H, self.W)
+        self.h, self.w = (round(x * s / self.PATCH) for x in (self.H, self.W))     # patches
+        self.mean = torch.tensor([0.485, 0.456, 0.406], device=DEV)[:, None, None]
+        self.std = torch.tensor([0.229, 0.224, 0.225], device=DEV)[:, None, None]
+        y, x = torch.meshgrid(torch.arange(self.h), torch.arange(self.w), indexing="ij")
+        y, x = y.flatten(), x.flatten()
+        self.far = (((y[:, None] - y[None]).abs() > self.radius) | ((x[:, None] - x[None]).abs() > self.radius)).to(DEV)
+        self.patch_of = (torch.arange(self.H)[:, None] * self.h // self.H * self.w
+                         + torch.arange(self.W)[None] * self.w // self.W).to(DEV)
+
+    def features(self, img):
+        x = cv2.resize(img, (self.w * self.PATCH, self.h * self.PATCH), interpolation=cv2.INTER_AREA)
+        x = (torch.from_numpy(x).to(DEV).permute(2, 0, 1).float() / 255 - self.mean) / self.std
+        with torch.autocast(DEV, dtype=torch.bfloat16):
+            f = self.net.forward_intermediates(x[None], indices=1, norm=True, intermediates_only=True)[0][0]
+        return torch.nn.functional.normalize(f.float().flatten(1).T, dim=1)      # [patches, channels]
+
+    @torch.inference_mode()
+    def __call__(self, k0, k1, lab):
+        t0 = clock()
+        ids, idx = tc.compact(lab)
+        m, n = len(ids), self.h * self.w
+        # Share of every label in every patch. TRACKGRAPH gives a patch to one mask only; shares keep thin objects.
+        flat = self.patch_of.flatten() * m + torch.from_numpy(idx.ravel()).to(DEV)
+        y = torch.bincount(flat, minlength=n * m).reshape(n, m).float()
+        refs = [(self.features(self.clip.rgb[k0]), y / y.sum(1, keepdim=True))]
+        ids_t = torch.from_numpy(ids.astype(np.int32)).to(DEV)
+        labs, ms = [], []
+        for t in range(k0 + 1, k1 + 1):
+            f = self.features(self.clip.rgb[t])
+            sim = torch.cat([(f @ r.T).masked_fill(self.far, float("-inf")) for r, _ in refs], 1)
+            top, at = sim.topk(self.topk, 1)
+            y = (torch.cat([l for _, l in refs])[at] * (top / self.temp).softmax(1)[..., None]).sum(1)
+            up = torch.nn.functional.interpolate(y.T.reshape(1, m, self.h, self.w), (self.H, self.W), mode="bilinear")
+            labs.append(ids_t[up[0].argmax(0)].cpu().numpy())
+            refs = refs[:1] + (refs[1:] + [(f, y)])[-self.context:]
+            t1 = clock()
+            ms.append((t1 - t0) * 1000)              # the keyframe's own features count for the first frame
+            t0 = t1
+        return labs, ms
+
+
+class Sam:
+    """SAM 2.1 through SAM1K's tracker. It takes prompts in the first frame only, so every keyframe starts anew."""
+
+    def __init__(self, clip, a, **options):
+        import sam1k.api
+        self.api, self.clip = sam1k.api, clip
+        self.model = sam1k.api.SAM1K.from_pretrained("sam2.1", a.sam_checkpoint, **options)
+
+    def __call__(self, k0, k1, lab):
+        ids = [int(i) for i in np.unique(lab) if i > 0]
+        if not ids:
+            return [np.zeros_like(lab)] * (k1 - k0), [0.0] * (k1 - k0)
+        tmp = tempfile.mkdtemp(prefix="sam_frames_")
+        try:
+            for j, p in enumerate(self.clip.paths[k0:k1 + 1]):      # SAM 2 lists *.jpg but opens them by content
+                os.symlink(os.path.abspath(p), os.path.join(tmp, f"{j:05d}.jpg"))
+            labs, ms, m = [], [], self.model
+            with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+                # Body of SAM1K.track, split so that reading the images is not timed.
+                state = m.model.init_state(video_path=tmp, offload_video_to_cpu=False)
+                H, W = state["video_height"], state["video_width"]
+                t0 = clock()
+                prompt = torch.as_tensor(lab.astype(np.int64)).cuda()
+                ids_t = torch.as_tensor(ids, device="cuda")
+                spent = 0.0
+                for j, lr in m.tracker.track(state["images"], (H, W), masks=self.api.LabelMasks(prompt, ids)):
+                    out = m.labels(lr, ids_t, H, W).cpu().numpy().astype(np.int32) if j else None
+                    t1 = clock()
+                    spent += (t1 - t0) * 1000
+                    if j:
+                        labs.append(out)
+                        ms.append(spent)             # the prompt frame counts for the first frame after it
+                        spent = 0.0
+                    t0 = t1
+            return labs, ms
+        finally:
+            shutil.rmtree(tmp)
+
+
+PROPAGATORS = dict(warp=Warp, dino=Dino, sam1k=Sam, sam21=lambda clip, a: Sam(clip, a, classes=[64]))
+
+
+# ---------------------------------------------------------------- runs
+
+def run_botsort(clip, seg, cfg, on_frame):
+    from daaam.tracking import TrackingService
+    tracker = TrackingService(cfg.tracking)
+    tracker.warmup()
+    for t, img in enumerate(clip.rgb):
+        t0 = clock()
+        tracks = tracker.update(seg.dets[t], img)
+        ms = (clock() - t0) * 1000
+        tracks = [(int(x[4]), int(x[7])) for x in tracks if 0 <= int(x[7]) < len(seg.dets[t])]
+        masks = seg.masks(t)
+        lab = tc.paint([masks[m] for _, m in tracks], [i for i, _ in tracks], seg.shape)
+        on_frame(t, lab, False, seg.ms[t], ms)
+
+
+class Recorder:
+    """Scores one run frame by frame, so that no label maps have to be kept."""
+
+    def __init__(self, seg, objects, gt_iou, keep):
+        self.seg, self.objects, self.keep = seg, objects, set(keep)
+        self.gt = tc.GroundTruthScore(gt_iou)
+        self.frames, self.kept, self.n = [], {}, np.zeros(3)
+
+    def __call__(self, t, lab, key, seg_ms, track_ms):
+        self.frames.append((t, int(key), round(seg_ms, 2), round(track_ms, 2), len(np.unique(lab[lab > 0]))))
+        if not key:
+            self.n += tc.segment_agreement(lab, self.seg.lab[t])
+        if self.objects and self.objects[t] is not None:
+            self.gt.add(lab, self.objects[t])
+        if t in self.keep:
+            self.kept[t] = lab.astype(np.int32)
+
+    def row(self, moving):
+        f = np.array(self.frames, float)
+        out = dict(ms_per_frame=(f[:, 2] + f[:, 3]).mean(), segment_ms=f[:, 2].mean(), track_ms=f[:, 3].mean(),
+                   track_ms_median=np.median(f[:, 3]), track_ms_p90=np.percentile(f[:, 3], 90),
+                   tracks_per_frame=f[:, 4].mean(),
+                   seg_recall=self.n[1] / self.n[0] if self.n[0] else None,
+                   seg_iou=self.n[2] / self.n[0] if self.n[0] else None)
+        if self.objects:
+            every = set(self.gt.obs)
+            for g, names in zip(GROUPS, (every, every & moving, every - moving)):
+                s = self.gt.summary(names)
+                out.update({f"{g}_{k}": s[k] for k in SCORES})
+        return out
+
+
+def overlay(img, lab, text, width=612):
+    ids = np.unique(lab)
+    colour = np.array([np.random.default_rng(int(i)).integers(40, 256, 3) for i in ids], np.uint8)
+    paint = colour[np.searchsorted(ids, lab)]
+    out = np.where(lab[..., None] > 0, (0.45 * img + 0.55 * paint).astype(np.uint8), img)
+    out = cv2.resize(out, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
+    cv2.rectangle(out, (0, 0), (width, 26), (0, 0, 0), -1)
+    cv2.putText(out, text, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+    return out
+
+
+def write_overlays(out, clip, seg, panels, keep):
+    for t in keep:
+        tiles = [overlay(clip.rgb[t], seg.lab[t].astype(np.int32), "FastSAM on this frame (colours = no identity)")]
+        tiles += [overlay(clip.rgb[t], kept[t], name) for name, kept in panels.items() if t in kept]
+        while len(tiles) % 3:
+            tiles.append(np.zeros_like(tiles[0]))
+        grid = np.vstack([np.hstack(tiles[i:i + 3]) for i in range(0, len(tiles), 3)])
+        cv2.imwrite(str(out / f"overlay_{clip.first + t}.jpg"), grid[..., ::-1])
+
+
+def write_csv(path, rows):
+    fields = list(dict.fromkeys(k for r in rows for k in r))
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows({k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("coda_root")
+    p.add_argument("--seq", default="4")
+    p.add_argument("--first", type=int, default=6630)
+    p.add_argument("--count", type=int, default=400)
+    p.add_argument("--boxes", help="folder with 3d_bbox_os1_<seq>_<frame>.json")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--config", help="DAAAM pipeline config (default: DAAAM's config/pipeline_config_coda.yaml)")
+    p.add_argument("--methods", nargs="+", default=["botsort", "warp", "dino", "sam1k"],
+                   choices=["botsort", *PROPAGATORS])
+    p.add_argument("--intervals", nargs="+", type=int, default=[6, 12, 24])
+    p.add_argument("--match-iou", type=float, default=0.3, help="carried mask = new mask at a keyframe")
+    p.add_argument("--gt-iou", type=float, default=0.3, help="track = annotated object")
+    p.add_argument("--max-range", type=float, default=20.0, help="annotated objects up to this distance (m)")
+    p.add_argument("--min-pixels", type=int, default=400, help="smallest visible part of an annotated object; "
+                   "400 is DAAAM's own smallest mask on CODa")
+    p.add_argument("--warp-step", type=int, default=2)
+    p.add_argument("--dino-model", default="vit_small_plus_patch16_dinov3.lvd1689m", help="timm name")
+    p.add_argument("--dino-size", type=int, default=720, help="short image side, as in TRACKGRAPH")
+    p.add_argument("--dino-context", type=int, default=7, help="previous frames used besides the keyframe")
+    p.add_argument("--dino-radius", type=int, default=12, help="search window in patches")
+    p.add_argument("--dino-topk", type=int, default=5)
+    p.add_argument("--dino-temperature", type=float, default=0.1)
+    p.add_argument("--dino-random", action="store_true", help="untrained weights, for tests only")
+    p.add_argument("--sam-checkpoint", help="sam2.1_hiera_base_plus.pt")
+    p.add_argument("--overlay-interval", type=int, default=12, help="interval shown in the overlays")
+    p.add_argument("--overlays", type=int, default=6, help="number of overlay frames")
+    a = p.parse_args(argv)
+    if min(a.intervals) < 2:
+        p.error("--intervals must be >= 2 (1 is FastSAM on every frame)")
+    if {"sam1k", "sam21"} & set(a.methods) and not (a.sam_checkpoint and Path(a.sam_checkpoint).is_file()):
+        p.error("sam1k and sam21 need --sam-checkpoint FILE")
+    return a
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    from daaam import ROOT_DIR
+    from daaam.config import PipelineConfig
+    a.config = a.config or str(Path(ROOT_DIR) / "config/pipeline_config_coda.yaml")
+    cfg = PipelineConfig.from_yaml(a.config, validate_files=False)
+    a.out.mkdir(parents=True, exist_ok=True)
+
+    clip = Clip(a.coda_root, a.seq, a.first, a.count)
+    objects, moving = load_boxes(a.boxes, a.seq, clip, a.max_range, a.min_pixels) if a.boxes else (None, set())
+    if objects:
+        seen = {k for o in objects if o for k in o}
+        print(f"{sum(o is not None for o in objects)}/{len(clip)} frames annotated, {len(seen)} objects visible, "
+              f"moving: {sorted(seen & moving)}", flush=True)
+    seg = Segments(clip, cfg)
+    print(f"FastSAM: {np.median(seg.ms):.1f} ms median, {np.mean([len(d) for d in seg.dets]):.1f} masks per frame",
+          flush=True)
+    settings = dict(vars(a), out=str(a.out), device=torch.cuda.get_device_name(0) if DEV == "cuda" else "cpu",
+                    torch=torch.__version__, moving=sorted(moving), errors={})
+    # Overlays from the end of a keyframe interval, where carried masks are oldest.
+    gap = a.overlay_interval
+    ends = list(range(gap - 1, len(clip), gap))
+    keep = sorted({ends[i] for i in np.linspace(0, len(ends) - 1, min(a.overlays, len(ends))).round().astype(int)}) \
+        if ends else []
+
+    results, frames, per_object, panels = [], [], [], {}
+    for method in a.methods:
+        try:
+            if DEV == "cuda":
+                torch.cuda.empty_cache()
+            carry = None
+            if method != "botsort":
+                carry = PROPAGATORS[method](clip, a)
+                first = tc.paint(seg.masks(0), range(1, len(seg.dets[0]) + 1), seg.shape)
+                carry(0, min(max(a.intervals), len(clip) - 1), first)              # warm-up
+            for interval in [1] if carry is None else a.intervals:
+                if DEV == "cuda":
+                    torch.cuda.reset_peak_memory_stats()
+                rec = Recorder(seg, objects, a.gt_iou, keep if interval in (1, gap) else [])
+                if carry is None:
+                    run_botsort(clip, seg, cfg, rec)
+                else:
+                    tc.run_keyframed(len(clip), interval, lambda t: (seg.masks(t), seg.ms[t]), carry, a.match_iou,
+                                     rec, clock)
+                row = dict(method=method, interval=interval, frames=len(rec.frames), **rec.row(moving))
+                row["peak_gpu_gb"] = torch.cuda.max_memory_allocated() / 1e9 if DEV == "cuda" else None
+                results.append(row)
+                frames += [dict(method=method, interval=interval, frame=clip.first + t, keyframe=k, segment_ms=s,
+                                track_ms=m, tracks=n) for t, k, s, m, n in rec.frames]
+                per_object += [dict(method=method, interval=interval, object=k, moving=int(k in moving), **r)
+                               for k, r in rec.gt.rows().items()]
+                if rec.kept:
+                    panels[method if interval == 1 else f"{method}, FastSAM every {interval} frames"] = rec.kept
+                write_csv(a.out / "results.csv", results)
+                write_csv(a.out / "per_frame.csv", frames)
+                if per_object:
+                    write_csv(a.out / "objects.csv", per_object)
+                write_overlays(a.out, clip, seg, panels, keep)
+                show = lambda k: "-" if row.get(k) is None else f"{row[k]:.2f}"
+                print(f"{method:8s} every {interval:2d}: {row['ms_per_frame']:6.1f} ms/frame (tracker "
+                      f"{row['track_ms']:6.1f})  seg_recall {show('seg_recall')}  id_recall all {show('all_id_recall')} "
+                      f"moving {show('moving_id_recall')} static {show('static_id_recall')}  switches "
+                      f"{row.get('all_switches', '-')}", flush=True)
+            del carry
+        except Exception as e:                       # keep the other methods; the exit code reports it
+            traceback.print_exc()
+            settings["errors"][method] = f"{type(e).__name__}: {e}"
+        (a.out / "settings.json").write_text(json.dumps(settings, indent=1, default=str))
+    if settings["errors"]:
+        sys.exit(f"ERROR in {settings['errors']}")
+    print(f"DONE: {a.out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
