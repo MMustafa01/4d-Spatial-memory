@@ -73,8 +73,26 @@ def main():
     assert [int(r["new_tracks"]) for r in rows] == [2, 1, 0, 0, 1]
     assert [int(r["gone_tracks"]) for r in rows] == [0, 0, 1, 2, 0]
     assert all(float(r[k]) >= 0 for r in rows for k in ("segment_ms", "track_ms", "process_ms"))
+    # captioner wait: 6 records queued at the start, one leaves every 50 ms; the limit is 2, the end drains to 0
+    class Q:
+        def __init__(self, n=0): self.n, self.t0 = n, None
+        def qsize(self):
+            self.t0 = self.t0 or _t.time()
+            return max(0, self.n - int((_t.time() - self.t0) / 0.05))
+    import time as _t
+    orch = FakeOrchestrator([[1], [1]])
+    orch.assignment_task_queue, orch.selected_groups_queue, orch.query_group_queue = Q(), Q(), Q(6)
+    data = StridedDataset(FakeDataset(2), 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        log = FrameLog(orch, data, Path(tmp) / "f.csv", max_queue=2)
+        log.drain.__func__.__defaults__ = (0.2, 0.02, 5)
+        orch.process_frame(data[0])
+        assert orch.query_group_queue.qsize() <= 2 and 0.15 < log.waited_s < 1, log.waited_s
+        orch.process_frame(data[1])
+        assert orch.query_group_queue.qsize() == 0
+        log.close()
     # hard_exit: a non-daemon worker that never ends must not keep the process alive past the grace time
-    import subprocess, time as _t
+    import subprocess
     code = (
         "import multiprocessing as mp, sys, time\n"
         f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"

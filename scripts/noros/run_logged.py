@@ -8,7 +8,7 @@ run_pipeline.py and runs its main() unchanged, after replacing two names in that
   - HydraPipelineRunner by a subclass that, once DAAAM has built its orchestrator, wraps the orchestrator's
     per-frame calls (process_frame, segmentation_service.segment, tracking_service.update) to time them.
 
-  python3 run_logged.py [--stride K] [--frame-log FILE] -- <run_pipeline.py arguments>
+  python3 run_logged.py [--stride K] [--max-caption-queue N] [--frame-log FILE] -- <run_pipeline.py arguments>
 
 Per-frame log (default <DAAAM output dir>/per_frame.csv), one row per processed frame:
   frame        DAAAM's frame counter (1, 2, ...; DAAAM assigns it in process_frame)
@@ -19,6 +19,11 @@ Per-frame log (default <DAAAM output dir>/per_frame.csv), one row per processed 
   detections   rows returned by segment(); tracks: rows returned by update()
   new_tracks   track ids never output before; gone_tracks: ids output in the previous frame but not in this
                one (BoT-SORT outputs active tracks only, so a gone track may come back)
+Before each frame it waits while more than --max-caption-queue records wait for the captioner (0 = never wait).
+DAAAM's queue holds 50 and discards what does not fit ("Grounding worker queue is full! Discarding prompt
+record."). With a stride the frames go by faster than the captioner can follow, and those losses would look
+like an effect of the frame rate. The waiting is outside the measured times; its sum is printed at the end. After the last frame it waits until DAAAM's queues are empty.
+
 Times include whatever else runs on the GPU at that moment, notably DAM captioning in the grounding worker
 process; compare settings only on the same GPU type.
 
@@ -84,8 +89,9 @@ class FrameLog:
     """Wraps an orchestrator's per-frame calls and writes one CSV row per processed frame."""
     instances = []
 
-    def __init__(self, orchestrator, dataset, path, sync=None):
+    def __init__(self, orchestrator, dataset, path, sync=None, max_queue=0):
         self.dataset, self.sync = dataset, sync or (lambda: None)
+        self.max_queue, self.waited_s = max_queue, 0.0
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.file = open(self.path, "w", newline="")
@@ -122,7 +128,36 @@ class FrameLog:
         self.seen |= ids
         self.prev = ids
 
+    def wait_for_captioner(self, poll_s=0.2, limit_s=600):
+        """Hold the pipeline while the captioning queue is long; give up after limit_s (e.g. the worker died)."""
+        if not self.max_queue:
+            return
+        q, start = self.orchestrator.query_group_queue, time.time()
+        while q.qsize() > self.max_queue:
+            if time.time() - start > limit_s:
+                raise RuntimeError(f"captioning queue still above {self.max_queue} after {limit_s} s")
+            time.sleep(poll_s)
+        self.waited_s += time.time() - start
+
+    def drain(self, quiet_s=5, poll_s=0.2, limit_s=600):
+        """After the last frame: let the workers finish what is queued. DAAAM saves and then stops the captioner
+        with 20 s of grace, so records still in the queue would be lost; the last batch is caught by DAAAM's own
+        second save ("Drained ... late corrections")."""
+        if not self.max_queue:
+            return
+        o, start, quiet = self.orchestrator, time.time(), time.time()
+        queues = (o.assignment_task_queue, o.selected_groups_queue, o.query_group_queue)
+        while time.time() - quiet < quiet_s:
+            if any(q.qsize() for q in queues):
+                quiet = time.time()
+            if time.time() - start > limit_s:
+                print(f"[run_logged] WARNING: queues not empty {limit_s} s after the last frame", flush=True)
+                break
+            time.sleep(poll_s)
+        self.waited_s += time.time() - start
+
     def process_frame(self, frame, *args, **kwargs):
+        self.wait_for_captioner()
         self.row = dict(source_index=getattr(self.dataset, "last_source_index", None),
                         timestamp=getattr(frame, "timestamp", None))
         self.sync(); t = time.perf_counter()
@@ -132,7 +167,10 @@ class FrameLog:
                         process_ms=round((time.perf_counter() - t) * 1000, 3))
         self.writer.writerow(self.row)
         self.file.flush()
+        last = self.row["source_index"] is not None and self.orchestrator.frame_count == len(self.dataset)
         self.row = None
+        if last:
+            self.drain()
         return out
 
     def close(self):
@@ -153,6 +191,8 @@ def cuda_sync():
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--stride", type=int, default=1, help="process every K-th frame (default 1 = all)")
+    p.add_argument("--max-caption-queue", type=int, default=20,
+                   help="wait while more records than this are queued for captioning (default 20, 0 = off; DAAAM drops above 50)")
     p.add_argument("--frame-log", type=Path, help="per-frame CSV (default <output dir>/per_frame.csv)")
     a, rest = p.parse_known_args()
     if rest and rest[0] == "--":
@@ -173,7 +213,8 @@ def main():
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             path = a.frame_log or Path(self.output_dir) / "per_frame.csv"
-            self.frame_log = FrameLog(self.orchestrator, self.dataset, path, sync=cuda_sync())
+            self.frame_log = FrameLog(self.orchestrator, self.dataset, path, sync=cuda_sync(),
+                                      max_queue=a.max_caption_queue)
             print(f"[run_logged] per-frame log: {path}")
 
     rp.CodaDataset = strided_coda
@@ -203,6 +244,7 @@ def hard_exit(code, grace_s=30):
             pass
     for fl in list(FrameLog.instances):
         fl.close()
+        print(f"[run_logged] waited {fl.waited_s:.0f} s for the captioner (queue limit {fl.max_queue})", flush=True)
     deadline = time.time() + grace_s
     for c in mp.active_children():
         c.join(max(0.0, deadline - time.time()))
