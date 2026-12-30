@@ -48,7 +48,8 @@ class Fake(BaseHTTPRequestHandler):
 
 
 def fake_run(tmp, seq, n_frames=60):
-    """60 grey images; captions in images 2, 30 and 58; object 1 whole, 2 whole, 3 half covered by 4"""
+    """60 grey images; captions in images 2, 30 and 58; object 1 whole, 2 whole, 3 half covered by 4;
+    object 2 is captioned again in image 58, which overwrites its crop with one of another size"""
     rng = np.random.default_rng(seq)
     w = tmp / f"runs/x_seq{seq}_noros_{build_set.BASELINE[seq]}/output/coda/out_1/out_2/worker_GroundingWorker-0"
     for d in ("grounding_annotations", "grounding_images_plain", "grounding_images_masks_only", "object_images"):
@@ -69,10 +70,14 @@ def fake_run(tmp, seq, n_frames=60):
         ids[20:60, 120:160] = 4 * n + 4
         for k, size in ((1, (40, 30)), (2, (50, 70)), (3, (40, 40)), (4, (40, 40))):
             cv2.imwrite(str(w / f"object_images/{4 * n + k:05d}.jpg"), np.zeros((*size, 3), np.uint8))
+        if f == 58:
+            ids[100:130, 20:50] = 2
+            cv2.imwrite(str(w / "object_images/00002.jpg"), np.zeros((30, 30, 3), np.uint8))
         cv2.imwrite(str(w / f"grounding_images_plain/{base}.jpg"), imgs[f])
         cv2.imwrite(str(w / f"grounding_images_masks_only/{base}.png"), ids)
         anns = [dict(semantic_id=-1, description="a street", is_full_image=True)]
         anns += [dict(semantic_id=4 * n + k, description=f"A grey door {k}.", is_full_image=False) for k in (1, 2, 3, 4)]
+        anns += [dict(semantic_id=2, description="A grey door again.", is_full_image=False)] if f == 58 else []
         (w / f"grounding_annotations/{base}.yaml").write_text(yaml.safe_dump(dict(timestamp=float(times[f]), annotations=anns)))
 
 
@@ -97,13 +102,16 @@ def main():
         for s in (0, 4):
             fake_run(tmp, s)
         cases = tmp / "cases.csv"
-        cases.write_text("seq,id,frame,kind,question,truth,accept,reject\n0,1,2,wrong,lifts,elevator,elevator,\n"
+        cases.write_text("seq,id,frame,kind,question,truth,accept,reject\n0,2,2,wrong,lifts,elevator,elevator,\n"
                          "4,5,30,wrong,lifts,elevator,elevator,\n4,6,30,wrong,lifts,elevator,elevator,\n4,9,58,right,,door,door,window\n")
         out = tmp / "set"
-        print(run("build_set.py", "--runs", tmp / "runs", "--raw", tmp / "raw", "--out", out, "--cases", cases,
-                  "--controls", 4, "--seqs", 0, 4), end="")
+        text = run("build_set.py", "--runs", tmp / "runs", "--raw", tmp / "raw", "--out", out, "--cases", cases,
+                   "--controls", 4, "--seqs", 0, 4)
+        assert text.count("NOTE") == 1 and "NOTE: case 0/2 f2: no crop of this moment" in text, text
+        print(text, end="")
         items = json.loads((out / "items.json").read_text())
         assert len(items) == 12 and all(i["id"] % 4 != 3 for i in items), "covered objects must be left out"
+        assert not [i for i in items if i["kind"] == "control" and (i["id"], i["frame"]) == (2, 2)], "cannot be checked"
         for i in items:
             f = i["ctx_frames"]
             assert f[i["key_idx"]] == i["frame"] and len(f) == 8 and min(f) >= 0 and max(f) < 60 and set(np.diff(f)) == {4}, i

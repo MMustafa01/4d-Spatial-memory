@@ -8,9 +8,10 @@ objects (whatever DAAAM captioned; drawn with a fixed seed). For each one the se
   items/<key>/full.png    the camera image DAAAM captioned from (the original, not DAAAM's JPEG copy)
   items/<key>/mask.png    the object's mask in it (0/255)
   items/<key>/ctx/<k>.jpg 8 images 0.4 s apart around it, one of them the same moment ("key_idx" in items.json)
-and items.json lists them with DAAAM's caption. An object is left out if its saved mask is incomplete: DAAAM writes all
-masks of an image into one file, so a later object can cover an earlier one. Its size is checked against the object's
-crop, which DAAAM saves separately.
+and items.json lists them with DAAAM's caption. DAAAM writes all masks of an image into one file, so a later object can
+cover an earlier one. The mask's size is therefore compared with the object's crop, which DAAAM saves separately. A
+random object is left out if they differ; an object of cases.csv is kept with a NOTE, because those were looked at by
+hand. DAAAM keeps one crop per object, from its last caption, so earlier captions of an object cannot be checked.
 """
 import argparse
 import csv
@@ -46,7 +47,8 @@ class Run:
             frame = int(np.abs(self.times - float(d["timestamp"])).argmin())
             out += [dict(seq=self.seq, id=int(a["semantic_id"]), frame=frame, base=f.stem, caption=a["description"].strip())
                     for a in d["annotations"] if int(a["semantic_id"]) != -1 and not a["is_full_image"]]
-        return out
+        last = {o["id"]: o["base"] for o in out}            # the files are in time order
+        return [dict(o, last=last[o["id"]] == o["base"]) for o in out]
 
     def image(self, frame):
         f = self.raw / "2d_rect" / "cam0" / str(self.seq) / f"2d_rect_cam0_{self.seq}_{frame}.png"
@@ -56,17 +58,18 @@ class Run:
         return im
 
     def mask(self, o):
-        """the object's mask, or None if a later object covers part of it"""
+        """the object's mask (None if there is none) and why it may be incomplete ("" if it is complete)"""
         ids = cv2.imread(str(self.dir / "grounding_images_masks_only" / f"{o['base']}.png"), cv2.IMREAD_UNCHANGED)
-        crop = cv2.imread(str(self.dir / "object_images" / f"{o['id']:05d}.jpg"))
-        if ids is None or crop is None:
-            return None
+        if ids is None or not (ids == o["id"]).any():
+            return None, "no mask"
         m = ids == o["id"]
-        if not m.any():
-            return None
+        crop = cv2.imread(str(self.dir / "object_images" / f"{o['id']:05d}.jpg")) if o["last"] else None
+        if crop is None:
+            return m, "no crop of this moment to check the mask with"
         y, x = np.where(m)
         size = np.array([y.max() - y.min(), x.max() - x.min()])
-        return m if np.abs(size - crop.shape[:2]).max() <= 2 else None
+        off = int(np.abs(size - crop.shape[:2]).max())
+        return m, "" if off <= 2 else f"mask and crop differ by {off} px"
 
 
 def write_item(run, o, mask, out):
@@ -110,9 +113,11 @@ def main():
         used = set()
         for c in mine:
             o = at.get((int(c["id"]), int(c["frame"])))
-            mask = run.mask(o) if o else None
+            mask, problem = run.mask(o) if o else (None, "not in the run")
             if mask is None:
-                raise SystemExit(f"ERROR: case {seq}/{c['id']} f{c['frame']}: not in the run, or its mask is incomplete")
+                raise SystemExit(f"ERROR: case {seq}/{c['id']} f{c['frame']}: {problem}")
+            if problem:
+                print(f"NOTE: case {seq}/{c['id']} f{c['frame']}: {problem}")
             used.add(o["id"])
             items.append(write_item(run, dict(o, kind=c["kind"], question=c["question"], truth=c["truth"]), mask, a.out))
         random.Random(f"{a.seed}-{seq}").shuffle(objs)
@@ -122,8 +127,8 @@ def main():
                 break
             if o["id"] in used:
                 continue
-            mask = run.mask(o)
-            if mask is None:
+            mask, problem = run.mask(o)
+            if problem:
                 skipped += 1
                 continue
             used.add(o["id"])
