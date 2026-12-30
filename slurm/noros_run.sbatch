@@ -26,6 +26,10 @@
 #   STRIDE=2|4                         every 2nd / 4th frame
 #   SAM_MODEL=fastsam/FastSAM-s-640x480.engine   another segmenter engine in checkpoints/
 #   SET="tracking.with_reid=false ..."  DAAAM config overrides (run_pipeline.py --config-overrides)
+#   DAM_TEMPERATURE=0                  DAM caption temperature (upstream hardcodes 0.2 with top_p 0.9 in
+#                                      daaam/grounding/workers/dam_grounding.py; 0 = greedy, deterministic
+#                                      captions). Done by binding a patched copy of that one file over the
+#                                      image's; the patch and a diff go to provenance. Departs from upstream.
 # Name the run with RUN_TAG (e.g. _seg9400-11799_stride2).
 set -euo pipefail
 SEQ=${SEQ:-${1:-0}}   # SEQ=... when the script comes on stdin (no positional args then)
@@ -39,7 +43,7 @@ PYEXT=$WS/pyext/$TAG
 CODA_ROOT=${CODA_ROOT:-$(cat "$WS/data/coda/CODA_ROOT_DIR.txt")}
 CK=$WS/checkpoints
 RUN_DIR=$WS/runs/$(date +%Y%m%d_%H%M)_seq${SEQ}${RUN_TAG:-}_noros_${SLURM_JOB_ID}
-STRIDE=${STRIDE:-1}; SAM_MODEL=${SAM_MODEL:-}; SET=${SET:-}
+STRIDE=${STRIDE:-1}; SAM_MODEL=${SAM_MODEL:-}; SET=${SET:-}; DAM_TEMPERATURE=${DAM_TEMPERATURE:-}
 
 for f in "$PYEXT/hydra_python/__init__.py" "$CK/fastsam/FastSAM-x-640x480.engine" \
          "$CK/reid_weights/clip_general.engine" "$CODA_ROOT/3d_raw_estimated/INFO_seq$SEQ.txt"; do
@@ -54,7 +58,20 @@ git -C "$REPO_DIR" show "$REPO_COMMIT:scripts/noros/pipeline_config_coda.yaml" >
 git -C "$REPO_DIR" show "$REPO_COMMIT:slurm/noros_run.sbatch" > "$P/noros_run.sbatch"
 git -C "$REPO_DIR" show "$REPO_COMMIT:scripts/noros/run_logged.py" > "$P/run_logged.py"
 echo "noros (scripts/noros/run_logged.py -> DAAAM scripts/run_pipeline.py)" > "$P/runner.txt"
-printf "STRIDE=%s\nSAM_MODEL=%s\nSET=%s\n" "$STRIDE" "$SAM_MODEL" "$SET" > "$P/settings.txt"
+printf "STRIDE=%s\nSAM_MODEL=%s\nSET=%s\nDAM_TEMPERATURE=%s\n" "$STRIDE" "$SAM_MODEL" "$SET" "${DAM_TEMPERATURE:-upstream 0.2}" > "$P/settings.txt"
+
+DAM_BIND=()
+if [ -n "$DAM_TEMPERATURE" ]; then
+    # Patch DAAAM's single DAM call (temperature=0.2) in a copy of the image's file, bind it over the original.
+    DAMF=/opt/ros2_ws/src/daaam/src/daaam/grounding/workers/dam_grounding.py
+    apptainer exec "$IMG" cat "$DAMF" > "$P/dam_grounding_orig.py"
+    N=$(grep -c "temperature=0.2," "$P/dam_grounding_orig.py" || true)
+    [ "$N" = 1 ] || { echo "ERROR: expected 1 'temperature=0.2,' in $DAMF, found $N"; exit 1; }
+    sed "s/temperature=0.2,/temperature=$DAM_TEMPERATURE,/" "$P/dam_grounding_orig.py" > "$P/dam_grounding_patched.py"
+    diff "$P/dam_grounding_orig.py" "$P/dam_grounding_patched.py" > "$P/dam_grounding.diff" || true
+    cat "$P/dam_grounding.diff"
+    DAM_BIND=(--bind "$P/dam_grounding_patched.py:$DAMF")
+fi
 cp "$WS/images/$TAG.build_info.txt" "$WS/images/$TAG.repos.lock.yaml" "$P/" 2>/dev/null || true
 cp "$PYEXT/BUILD_INFO.txt" "$P/hydra_python_BUILD_INFO.txt"
 cp "$CK"/ENGINES_INFO*.txt "$P/"
@@ -63,12 +80,12 @@ printf "CODA_ROOT=%s\n" "$CODA_ROOT" > "$P/data_paths.txt"
 [ -f "$CODA_ROOT/SEGMENT_INFO.txt" ] && cp "$CODA_ROOT/SEGMENT_INFO.txt" "$P/"
 
 export HF_HOME=$WS/cache/huggingface TORCH_HOME=$WS/cache/torch XDG_CACHE_HOME=$WS/cache
-export RUN_DIR CODA_ROOT SEQ PYEXT P STRIDE SAM_MODEL SET
+export RUN_DIR CODA_ROOT SEQ PYEXT P STRIDE SAM_MODEL SET DAM_TEMPERATURE
 echo "job      : $SLURM_JOB_ID on $(hostname), $(date)"
 echo "image    : $IMG; repo $REPO_COMMIT"
 echo "run dir  : $RUN_DIR"
 echo "data     : $CODA_ROOT, seq $SEQ"
-echo "settings : stride $STRIDE, sam_model ${SAM_MODEL:-config default}, overrides ${SET:-none}"
+echo "settings : stride $STRIDE, sam_model ${SAM_MODEL:-config default}, overrides ${SET:-none}, dam temperature ${DAM_TEMPERATURE:-0.2 (upstream)}"
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 1 > "$RUN_DIR/gpu.csv" &
 SMI_PID=$!
@@ -80,11 +97,13 @@ apptainer exec --nv \
     --bind "$WS" \
     --bind "$CK:/opt/ros2_ws/src/daaam/checkpoints" \
     --bind "$RUN_DIR/output:/opt/ros2_ws/src/daaam/output" \
+    ${DAM_BIND[@]+"${DAM_BIND[@]}"} \
     "$IMG" bash -c '
 set -euo pipefail
 export PYTHONPATH=$PYEXT:${PYTHONPATH:-}
 SHARE=$(ros2 pkg prefix daaam_ros)/share/daaam_ros/config
 cd /opt/ros2_ws/src/daaam
+python3 -c "import importlib.util as u, os, re, sys; f=u.find_spec(\"daaam.grounding.workers.dam_grounding\").origin; c=re.findall(r\"temperature=[0-9.]+,\", open(f).read()); print(\"dam_grounding:\", f, c); t=os.environ.get(\"DAM_TEMPERATURE\"); sys.exit(1 if t and c != [\"temperature=%s,\" % t] else 0)" || { echo "ERROR: DAAAM does not import the patched dam_grounding.py"; exit 1; }
 EXTRA=()
 [ -n "$SAM_MODEL" ] && EXTRA+=(--sam-model "$SAM_MODEL")
 [ -n "$SET" ] && { read -ra OVR <<< "$SET"; EXTRA+=(--config-overrides "${OVR[@]}"); }
