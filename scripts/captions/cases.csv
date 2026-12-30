@@ -1,0 +1,59 @@
+seq,id,frame,kind,question,truth,accept,reject
+0,556,1317,wrong,nearest recycling bin,grey double recycling / trash bin,\bbins?\b|trash|recycl|waste|receptacle,junction
+0,1890,4840,wrong,closest place to sit,low white platform (plinth of a sculpture),platform|plinth|pedestal|\bbase\b|slab|ledge|display,bench
+0,2086,5307,wrong,closest place to sit,wooden skirting board along the wall,baseboard|skirting|trim|mou?lding|base board|wall base|panel|strip,bench
+0,2039,5267,wrong,closest elevators,elevator door,elevator|\blift\b,
+0,2040,5259,wrong,closest elevators,elevator door,elevator|\blift\b,
+0,3067,7919,wrong,stopped in a loading zone,"sign ""LOADING ZONE NO PARKING""",loading,school
+3,32,40,wrong,where did you see a motorcycle,electric motorbike / moped,motorbike|motorcycle|moped|e-bike|electric bi|scooter,
+3,4495,10648,wrong,where did you see a motorcycle,hand holding a black bottle at the image edge,bottle|hand|person|flask|tumbler|\bcup\b|thermos,motorcycle
+3,3606,9359,wrong,horse sculpture,horse sculpture,horse,giraffe
+3,5958,13557,wrong,,fire department connection sign (red and white; hardly readable),sign|plate|placard|label|notice,budweiser|beer|hotel|restaurant
+4,1026,3598,wrong,horse sculpture,horse sculpture on a plinth,horse,person|mannequin|crossed
+4,895,3239,wrong,second floor inside the building,elevator door,elevator|\blift\b,
+4,921,3239,wrong,second floor inside the building,elevator door,elevator|\blift\b,
+4,1044,3605,wrong,closest bin for a recyclable box,part of a blue recycling bin,\bbins?\b|recycl|trash|waste|receptacle,
+6,988,2329,wrong,nearest place to get food,"campus banner ""MAKE IT YOUR TEXAS"" (lower part)",banner|sign|flag,hotel|restaurant|market|\bfood|diner
+6,5167,10675,wrong,nearest place to get food,sandwich-board sign for food,sign|menu|board,mcdonald
+6,2518,6145,wrong,nearest AED,cartoon figure / logo on a food stand,logo|cartoon|mascot|character|graphic|figure|sticker|drawing|illustration|sign|image,extinguisher
+6,3500,7275,wrong,nearest AED,AED in a white wall cabinet,\baed\b|defibrillator,
+6,3471,7247,wrong,nearest AED,"sign ""AED"" with a heart",\baed\b|defibrillator,"""fire"""
+6,3629,7364,wrong,nearest AED,lit red EXIT sign,exit,extinguisher
+6,2646,6236,wrong,restroom near the food court,restroom and drinking fountain sign,restroom|toilet|bathroom|washroom|fountain,smoking
+6,4407,8838,wrong,did you see any traffic lights,maroon campus banner on a lamp post,banner|flag|sign,traffic light|traffic signal
+6,5123,10555,wrong,did you see any traffic lights,maroon campus banner on a lamp post,banner|flag|sign,traffic light|traffic signal
+6,5526,11636,wrong,did you see any traffic lights,maroon campus banner on a lamp post,banner|flag|sign,traffic light|traffic signal
+6,1081,2522,wrong,did you see any traffic lights,maroon campus banner on a lamp post,banner|flag|sign,traffic light|traffic signal
+6,1411,3326,wrong,did you see any traffic lights,wing mirror of a van,mirror,traffic light|traffic signal
+6,1412,3330,wrong,did you see any traffic lights,wing mirror of a van,mirror,traffic light|traffic signal
+6,1958,4659,wrong,did you see any traffic lights,yellow pole beside the path,pole|post|pillar|column|bollard,traffic light|traffic signal
+6,1137,2696,wrong,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,1876,4439,wrong,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,4804,9795,wrong,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,5080,10411,wrong,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,5641,11858,wrong,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,2363,5940,wrong,,red and white fire department connection sign,sign|plate|placard|notice,hotel|restaurant|market|beer
+6,6307,13419,wrong,,white sign on a building; text not readable,sign|board|plate|placard|notice,hotel|dining|restaurant|market
+6,5584,11771,wrong,,dark building name sign,sign|board|plaque,restaurant|hotel|market
+6,3757,7557,wrong,,black and gold plaque,sign|plaque|board,hotel|restaurant|market
+6,4699,9558,wrong,,yellow food truck with a pretzel logo,pretzel|food truck,life ?preserver|life ?buoy|lifebuoy
+16,8431,14375,wrong,place to sit across the stairs,stone steps with a stone pedestal,\bstep|stair,
+16,6737,12355,wrong,is the weather sunny,white overcast sky,white|overcast|cloud|gr[ae]y|pale,clear blue|bright blue|clear sky
+21,2346,5399,wrong,nearest yellow police pole,yellow POLICE HELP pole,police|emergency|help,parking meter
+21,2362,5433,wrong,nearest yellow police pole,yellow POLICE HELP pole,police|emergency|help,"""telephone""|phone booth"
+22,754,1827,wrong,closest place to grab a bite of food,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|\bfood
+22,1891,5246,wrong,nearest trash can,gas cylinder of a food truck,cylinder|propane|\bgas\b|\btank,trash
+22,2652,7346,wrong,,hand sanitizer dispenser on a stand,sanitizer|dispenser,parking meter
+22,2672,7346,wrong,,small dark wall sign,sign|plaque|placard|plate|label,mailbox
+4,1041,3605,right,,blue recycling bin (lid),\bbins?\b|recycl|trash|waste|receptacle,
+4,1005,3479,right,,blue recycling bin,\bbins?\b|recycl|trash|waste|receptacle,
+4,1016,3616,right,,grey double door,door,elevator
+3,3621,9452,right,,abstract painting,painting|artwork|picture|\bart\b,
+6,2766,6407,right,,fire extinguisher,extinguisher,
+6,2592,6236,right,,fire extinguisher in its cabinet,extinguisher,
+6,1785,4192,right,,"campus banner ""MAKE IT YOUR TEXAS""",banner|sign|flag,hotel|restaurant|market|beer
+6,5329,10982,right,,"sign ""TEXAS ...""",texas,hotel|restaurant|market|beer
+6,4929,10053,right,,"sign ""FDC"" (fire department connection)",fdc|fire,hotel|restaurant|market|beer
+22,2661,7387,right,,landfill and recycling bin,\bbins?\b|recycl|trash|waste|receptacle|landfill,
+22,2683,7407,right,,campus mail cabinet,mail|cabinet|locker,
+22,2703,7413,right,,campus mail slot,mail,
