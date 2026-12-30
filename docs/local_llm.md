@@ -28,6 +28,12 @@ Measured on 20 Dec 2026 by resending three recorded final calls, 8 times each pe
 
 So for local models the wrapper appends "Give your final answer to the question in the required format, based on what you found." (`--final-turn`). It carries no information from the graph. The luna results were made without it; mention this when Qwen and luna scores appear together.
 
+### Temperature 0 (repeatable answers)
+DAAAM sends no temperature, so vLLM samples with the model's defaults. `LLM_TEMPERATURE=0` sends temperature 0
+(greedy decoding) with every request: the questions through `scripts/eval_navqa_model.py --temperature`, the
+region summaries through `scripts/llm_temperature.py`, which patches the OpenAI client classes before running
+DAAAM's `summarize_regions.py`. Results go to `eval_<model>_<effort>_t0/`. Seeds then should not matter; check it.
+
 ## The models
 Defined in [scripts/llm_profiles.sh](../scripts/llm_profiles.sh), used by both runners:
 

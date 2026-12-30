@@ -4,6 +4,8 @@
 #   THINK_BUDGET   most thinking tokens per request (local LLM only, scripts/llm_profiles.sh)
 #   KEY_FILE   file with OPENAI_API_KEY (and OPENAI_BASE_URL for a local server); read here, so the key
 #              never shows up on a command line or in the log
+#   LLM_TEMPERATURE  sampling temperature sent with every LLM request of the summaries and the questions
+#              (0 = greedy, repeatable); unset: none sent (DAAAM's behaviour; vLLM then uses the model's defaults)
 #   PARALLEL_SEEDS=1  one evaluation process per seed at the same time (local LLM: the server answers several
 #              requests at once). Then one more call only aggregates.
 #   PHASES     "prepare qa" (default) or one of them:
@@ -41,9 +43,14 @@ if [[ " $PHASES " == *" qa "* ]]; then
         LLM_ARGS="--timeout 900 --thinking-budget ${THINK_BUDGET:-0} --final-turn --send-seed --price-in 0 --price-out 0"
         [ "${PARALLEL_SEEDS:-0}" = 1 ] || LLM_ARGS+=" --trace $EVAL_DIR/logs/llm_trace_$(date +%Y%m%d_%H%M%S).jsonl"
     fi
+    SUMMARIZE=(python3 scripts/summarize_regions.py)
+    if [ -n "${LLM_TEMPERATURE:-}" ]; then
+        SUMMARIZE=(python3 "$REPO_DIR/scripts/llm_temperature.py" "$LLM_TEMPERATURE" scripts/summarize_regions.py)
+        LLM_ARGS="${LLM_ARGS:-} --temperature $LLM_TEMPERATURE"
+    fi
     if [ ! -s "$EVAL_DIR/clustered_dsg_with_summaries.json" ]; then
-        step "summarize_regions ($MODEL)"
-        python3 scripts/summarize_regions.py --data-dir "$EVAL_DIR" --model-name "$MODEL" \
+        step "summarize_regions ($MODEL${LLM_TEMPERATURE:+, temperature $LLM_TEMPERATURE})"
+        "${SUMMARIZE[@]}" --data-dir "$EVAL_DIR" --model-name "$MODEL" \
             --n-samples "$N_SAMPLES" 2>&1 | tee "$EVAL_DIR/logs/summarize_regions.log"
     fi
     # shellcheck disable=SC2086  # word splitting wanted

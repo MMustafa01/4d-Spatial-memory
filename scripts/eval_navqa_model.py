@@ -121,8 +121,18 @@ def with_vllm_fields(call, thinking_budget, seeds):
     return wrapper
 
 
-def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, final_turn=False, seeds=None):
-    """DAAAM's create_client with another timeout, a trace file and, for vLLM, a thinking budget, seeds and FINAL_TURN."""
+def with_temperature(call, temperature):
+    """Send a sampling temperature (DAAAM sends none, so vLLM would use the model's defaults)."""
+    def wrapper(**kwargs):
+        kwargs.setdefault("temperature", temperature)
+        return call(**kwargs)
+    return wrapper
+
+
+def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, final_turn=False, seeds=None,
+                   temperature=None):
+    """DAAAM's create_client with another timeout, a trace file and, for vLLM, a thinking budget, seeds, FINAL_TURN
+    and a fixed temperature."""
     def create(provider):
         client = create_client(provider, **({"timeout": timeout} if timeout else {}))
         if trace:       # innermost, so it records what is really sent
@@ -131,6 +141,9 @@ def client_factory(create_client, timeout=None, thinking_budget=0, trace=None, f
         if thinking_budget or seeds:
             client.responses.create = with_vllm_fields(client.responses.create, thinking_budget, seeds)
             client.responses.parse = with_vllm_fields(client.responses.parse, thinking_budget, seeds)
+        if temperature is not None:   # outside the trace, so the trace shows it
+            client.responses.create = with_temperature(client.responses.create, temperature)
+            client.responses.parse = with_temperature(client.responses.parse, temperature)
         if final_turn:
             client.responses.parse = with_final_turn(client.responses.parse)
         return client
@@ -156,6 +169,8 @@ def main():
     p.add_argument("--send-seed", action="store_true",
                    help="vLLM only: derive each request's sampling seed from the evaluation seed")
     p.add_argument("--trace", type=Path, help="append every LLM request and reply to this JSONL file")
+    p.add_argument("--temperature", type=float,
+                   help="sampling temperature of every request (0 = greedy, repeatable answers); default: not sent")
     a, dsg_args = p.parse_known_args()
 
     spec = importlib.util.spec_from_file_location("eval_navqa", a.daaam_dir / "scripts" / "eval_navqa.py")
@@ -166,18 +181,19 @@ def main():
     ev.JUDGE_MODEL = a.model            # judge is off by default (JUDGE_TEXT_ANSWERS=False); set for safety
     ev.SEEDS = tuple(int(s) for s in a.seeds.split(","))
     ev.OUTPUT_DIR = a.out.resolve()
-    if a.timeout or a.thinking_budget or a.trace or a.final_turn or a.send_seed:
+    if a.timeout or a.thinking_budget or a.trace or a.final_turn or a.send_seed or a.temperature is not None:
         from daaam.scene_understanding import services
         seeds = RequestSeeds() if a.send_seed else None
         if seeds:
             ev.evaluate_sequence = seeds.hook(ev.evaluate_sequence)
         services.create_client = client_factory(services.create_client, a.timeout, a.thinking_budget, a.trace,
-                                                a.final_turn, seeds)
+                                                a.final_turn, seeds, a.temperature)
     if a.questions:
         # load_questions() reads QUESTIONS_DIR / <seq> / QUESTION_FILE; joining an absolute path gives that path.
         ev.QUESTION_FILE = str(a.questions.resolve())
         print(f"questions {ev.QUESTION_FILE}", flush=True)
-    print(f"model {ev.MODEL_NAME}, seeds {ev.SEEDS}, results -> {ev.OUTPUT_DIR}", flush=True)
+    print(f"model {ev.MODEL_NAME}, seeds {ev.SEEDS}, results -> {ev.OUTPUT_DIR}"
+          + (f", temperature {a.temperature:g}" if a.temperature is not None else ""), flush=True)
     ev.main(dsg_args)
 
     print("\ntoken totals (agent iterations; final structured-output call not included):")
