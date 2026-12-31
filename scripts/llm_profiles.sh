@@ -16,7 +16,7 @@
 # vLLM v0.35.0, pinned by digest: the Docker image and Marvin's .sif are the same software.
 VLLM_VERSION=0.35.0
 VLLM_IMAGE=vllm/vllm-openai@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
-LLM_PROFILES="nvfp4-qad fp8 bf16"
+LLM_PROFILES="nvfp4-qad fp8 fp8-a40 bf16"
 
 llm_profile() {
     local gpu_args thinking
@@ -28,10 +28,16 @@ llm_profile() {
             # (21 Dec 2026), and vLLM's recipe reports out-of-memory with them on another 32 GB card.
             # 196608: the KV cache holds 227k tokens here; seq 6 needed more than 131072 (20 Dec 2026).
             gpu_args=(--gpu-memory-utilization 0.85 --max-model-len 196608 --enforce-eager) ;;
-        fp8)        # 8-bit, 30.9 GB: Marvin mlgpu (A40, 48 GB)
+        fp8)        # 8-bit, 30.9 GB: Marvin sgpu (A100, 80 GB); on an A40 use fp8-a40
             LLM_REPO=Qwen/Qwen3.8-27B-FP8
             LLM_REV=c3a462cc3d38cf351f3b26cbd763469eeb74ef81
-            gpu_args=(--gpu-memory-utilization 0.90 --max-model-len 262144) ;;  # the model's maximum; untested
+            gpu_args=(--gpu-memory-utilization 0.90 --max-model-len 262144) ;;  # the model's maximum: fits an A100 only
+        fp8-a40)    # the fp8 weights within an A40 (46 GB): 27.9 GiB weights leave 11.6 GiB of KV cache at 0.90,
+                    # 181k tokens; 262144 needs 16.5 GiB (job 29776249, 30 Dec 2026). 0.90 stays: DAAAM's eval loads
+                    # CLIP and sentence-t5-xl onto the same GPU. Own name, so its results get their own folder.
+            LLM_REPO=Qwen/Qwen3.8-27B-FP8
+            LLM_REV=c3a462cc3d38cf351f3b26cbd763469eeb74ef81
+            gpu_args=(--gpu-memory-utilization 0.90 --max-model-len 163840) ;;
         bf16)       # original weights, 55.6 GB: Marvin sgpu (A100, 80 GB)
             LLM_REPO=Qwen/Qwen3.8-27B
             LLM_REV=37561816e66b5b9153b1b64c10968c18c1e6f4a0

@@ -1,5 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=daaam-navqa
+#SBATCH --account=ag_ifi_blum
 #SBATCH --partition=mlgpu_short
 #SBATCH --gres=gpu:a40:1
 #SBATCH --cpus-per-task=8
@@ -19,7 +20,7 @@
 # Local LLM (free; docs/local_llm.md): LLM=<profile> from scripts/llm_profiles.sh. One-time setup per profile:
 # slurm/setup_llm.sbatch. The vLLM server runs in the background of this job, on the same GPU.
 # Results: eval_<model>_<effort>/. NOT YET TESTED ON MARVIN (written 20 Dec 2026 while it was down).
-#   LLM=fp8  sbatch slurm/navqa_eval.sbatch $WS/runs/<run>                                          # A40
+#   LLM=fp8-a40 sbatch slurm/navqa_eval.sbatch $WS/runs/<run>                                       # A40, 160k context
 #   LLM=bf16 sbatch --partition=sgpu_short --gres=gpu:a100:1 slurm/navqa_eval.sbatch $WS/runs/<run>  # A100
 #
 # Without LLM=: OpenAI API, PAID. Needs the key in $WS/secrets/openai.env (OPENAI_API_KEY=..., mode 600).
@@ -32,7 +33,7 @@
 # Pinned code (no checkout switch on Marvin): REPO_COMMIT=<hash> runs scripts/ and the question files from that
 # commit (git archive into $WS/tmp), and the run dir can come as RUN=<dir> when the script comes on stdin:
 #   C=$(git rev-parse origin/<branch>); git show $C:slurm/navqa_eval.sbatch | REPO_COMMIT=$C RUN=<run dir> \
-#       LLM=fp8 LLM_TEMPERATURE=0 QUESTIONS=analysis/results/seq3_segment/segment_questions.json sbatch
+#       LLM=fp8-a40 LLM_TEMPERATURE=0 QUESTIONS=analysis/results/seq3_segment/segment_questions.json sbatch
 # LLM_TEMPERATURE=0: every LLM request (region summaries, questions) sent with temperature 0 (greedy, repeatable);
 # results in eval_<model>_<effort>_t0/. Unset: no temperature sent, as DAAAM does.
 # Split run: QUESTIONS = the split's question file (analysis/qa_segment.py); results go to oc_navqa_<split>/:

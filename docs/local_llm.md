@@ -40,7 +40,8 @@ Defined in [scripts/llm_profiles.sh](../scripts/llm_profiles.sh), used by both r
 | Profile | Model | Download | Machine | Status |
 |---|---|---|---|---|
 | `nvfp4-qad` | `nvidia/Qwen3.8-27B-NVFP4-QAD` (4-bit) | 20.0 GB | gib087, RTX 5000 Ada 32 GB | tested 20 Dec 2026 |
-| `fp8` | `Qwen/Qwen3.8-27B-FP8` (8-bit) | 30.9 GB | Marvin, A40 48 GB | not tested |
+| `fp8` | `Qwen/Qwen3.8-27B-FP8` (8-bit), 262k context | 30.9 GB | Marvin, A100 80 GB | does not fit an A40 (30 Dec 2026) |
+| `fp8-a40` | same weights, 160k context | (same files) | Marvin, A40 48 GB | first run 31 Dec 2026 |
 | `bf16` | `Qwen/Qwen3.8-27B` (original) | 55.6 GB | Marvin, A100 80 GB | not tested |
 
 Each profile pins the model revision (a commit on Hugging Face), and the vLLM image is pinned by digest. The same profile is therefore the same model next year.
