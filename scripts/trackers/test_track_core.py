@@ -108,23 +108,76 @@ def test_box_pixels():
     assert np.allclose(pose @ [1, 0, 0, 1], [1, 3, 3, 1])
 
 
-def test_scores():
-    a, b = np.flatnonzero(square(0, 0)), np.flatnonzero(square(50, 50))
-    s = tc.GroundTruthScore(0.3)
-    for ta, tb in [(1, 5), (1, 5), (2, 0), (0, 5), (1, 5)]:
-        masks = [m for m, t in ((square(0, 0), ta), (square(50, 50), tb)) if t]
-        s.add(tc.paint(masks, [t for t in (ta, tb) if t], (H, W)), dict(a=a, b=b))
-    assert s.rows()["a"] == dict(visible=5, covered=4, tracks=2, switches=2)
-    assert s.rows()["b"] == dict(visible=5, covered=4, tracks=1, switches=0)
-    t = s.summary()
-    assert t["switches"] == 2 and np.isclose(t["coverage"], 0.8) and np.isclose(t["id_recall"], 0.7)
-    assert s.summary({"b"})["id_recall"] == 0.8 and s.summary(set())["objects"] == 0
-    big = tc.GroundTruthScore(0.3)
-    big.add(np.ones((H, W), np.int32), dict(a=a))                        # a track over the whole image is no match
-    assert big.rows()["a"]["covered"] == 0
+def test_segment_matches():
     det = tc.paint([square(0, 0), square(50, 50)], [1, 2], (H, W))
-    assert tc.segment_agreement(tc.paint([square(0, 0)], [9], (H, W)), det) == (2, 1, 1.0)
-    assert tc.segment_agreement(np.zeros((H, W), np.int32), det) == (2, 0, 0.0)
+    ids, best = tc.segment_matches(tc.paint([square(0, 0)], [9], (H, W)), det)
+    assert ids.tolist() == [1, 2] and best.tolist() == [1.0, 0.0]
+    ids, best = tc.segment_matches(np.zeros((H, W), np.int32), det)
+    assert ids.tolist() == [1, 2] and best.tolist() == [0.0, 0.0]
+
+
+def test_seen_before():
+    """The camera turns 30 deg to the right; the left part of the new picture was in view before, the right not."""
+    depth = np.full((H, W), 5.0)
+    a = np.radians(30)
+    T = np.eye(4)                                                        # camera t -> camera k
+    T[:3, :3] = [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
+    seen = tc.seen_before(depth, K, T)
+    # right edge of k: 79 px = 38.3 deg, so in t 8.3 deg = 14.6 px right of the centre
+    assert seen[60, :94].all() and not seen[60, 96:].any()
+    assert (tc.seen_before(np.zeros((H, W)), K, T) == seen).all()        # no depth: same for a pure turn
+    T = np.eye(4)
+    T[0, 3] = 2.0                                                        # 2 m to the right, wall at 5 m: 40 px
+    assert tc.seen_before(depth, K, T)[60].sum() == W - 40
+    assert tc.seen_before(np.zeros((H, W)), K, T).all()                  # far away: a step sideways changes nothing
+    T[:3, :3] = np.diag([-1, 1, -1])
+    assert not tc.seen_before(depth, K, T).any()                         # looked the other way
+
+
+def test_moves():
+    walk = [[0.1 * i, 0, 0] for i in range(30)]
+    jump = [[2.0 if 10 <= i < 14 else 0.1, 0, 0] for i in range(30)]     # the label jumps and comes back
+    assert tc.moves("Pedestrian", walk) and not tc.moves("Pole", walk) and not tc.moves("Pedestrian", jump)
+    assert not tc.moves("Bike", walk[:1]) and not tc.moves("Bike", walk[:8])
+
+
+def test_parts():
+    """Person P (40 x 20 px) split into head and body, person Q (20 x 20). Head keeps 1; body 2 becomes 3; Q's track 5
+    jumps to P's body at the end."""
+    P, Q = np.zeros((H, W), bool), square(80, 100)
+    P[0:40, 0:20] = True
+    head, body = square(0, 0), square(20, 0)
+    objects = dict(P=np.flatnonzero(P), Q=np.flatnonzero(Q))
+
+    def run(frames, **kw):
+        s = tc.PartScore(**dict(dict(share=0.7, gap=2), **kw))
+        for t, (ih, ib, iq) in enumerate(frames):
+            m = [(x, i) for x, i in ((head, ih), (body, ib), (Q, iq)) if i]
+            s.add(t, tc.paint([x for x, _ in m], [i for _, i in m], (H, W)), objects)
+        return s
+
+    s = run([(1, 2, 5), (1, 2, 5), (1, 3, 5), (1, 5, 0)])                # pairs: 0 -> 2 and 1 -> 3
+    r = s.rows()
+    assert r["P"] == dict(visible=4, cover=4, tracks=4, pairs=2, outlines=4, kept=2, jumped=0, drifted=0, gone=2,
+                          cover_kept=1.0)
+    assert r["Q"] == dict(visible=4, cover=3, tracks=1, pairs=2, outlines=2, kept=1, jumped=1, drifted=0, gone=0,
+                          cover_kept=1.0)
+    t = s.summary()
+    assert t["objects"] == 2 and t["cover"] == 7 / 8 and t["cover_kept"] == 0.5
+    assert np.isclose(t["id_kept"], 3 / 6) and np.isclose(t["id_jumped"], 1 / 6) and np.isclose(t["id_gone"], 2 / 6)
+    assert s.summary({"P"})["id_kept"] == 0.5 and s.summary(set())["id_kept"] is None
+
+    wide = tc.PartScore(gap=1)                                           # a mask mostly beside the object is no part
+    wide.add(0, tc.paint([square(0, 0)], [4], (H, W)), dict(P=objects["P"]))
+    grown = np.zeros((H, W), bool)
+    grown[0:40, 0:40] = True
+    wide.add(1, tc.paint([grown], [4], (H, W)), dict(P=objects["P"]))
+    assert wide.rows()["P"]["drifted"] == 1 and wide.rows()["P"]["cover"] == 0.5
+    assert wide.table == [(0, "P", 800, 0, 400, 0), (0, "P", 800, 4, 400, 400),
+                          (1, "P", 800, 0, 0, 0), (1, "P", 800, 4, 800, 1600)]
+    assert run([(1, 2, 5)] * 3, min_part=500).summary()["cover"] == 0    # too small to count
+    empty = run([(0, 0, 0)] * 3)                                         # no tracks at all: objects still count
+    assert empty.summary()["cover"] == 0 and empty.summary()["cover_kept"] == 0 and empty.summary()["objects"] == 2
 
 
 if __name__ == "__main__":

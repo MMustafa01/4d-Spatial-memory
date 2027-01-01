@@ -17,7 +17,7 @@
 #   git show $C:slurm/tracker_compare.sbatch | REPO_COMMIT=$C sbatch
 # Options (env): SEQ, FIRST, COUNT, CODA_ROOT, BOXES, INTERVALS="6 12 24",
 #   METHODS="botsort botsort_noreid warp dino sam1k sam21 sam31".
-# Short trial first: COUNT=48 INTERVALS=12.
+# Short trial first: COUNT=48 INTERVALS=12. Frames without 3D box labels: BOXES=none (costs and outline scores only).
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 REPO_DIR=$(git rev-parse --show-toplevel)
@@ -33,9 +33,11 @@ METHODS=${METHODS:-botsort botsort_noreid warp dino sam1k sam31}; INTERVALS=${IN
 CODA_ROOT=${CODA_ROOT:-$WS/data/coda/baseline/seq$SEQ}
 BOXES=${BOXES:-$WS/data/coda/seq${SEQ}_raw/3d_bbox/os1/$SEQ}
 for f in "$SAM1K/BUILD_INFO.txt" "$CK/sam2/sam2.1_hiera_base_plus.pt" "$CK/fastsam/FastSAM-x-640x480.engine" \
-         "$CK/reid_weights/clip_general.engine" "$BOXES/3d_bbox_os1_${SEQ}_$FIRST.json"; do
+         "$CK/reid_weights/clip_general.engine"; do
     test -s "$f" || { echo "ERROR: missing $f (slurm/tracker_setup.sbatch done?)"; exit 1; }
 done
+[ "$BOXES" = none ] || test -s "$BOXES/3d_bbox_os1_${SEQ}_$FIRST.json" \
+    || { echo "ERROR: no labels for frame $FIRST in $BOXES (BOXES=none to run without them)"; exit 1; }
 if [[ " $METHODS " == *" sam31 "* ]]; then
     ls "$SAM3/BUILD_INFO.txt" "$WS"/cache/huggingface/hub/models--facebook--sam3.1/snapshots/*/sam3.1_multiplex.pt \
         > /dev/null || { echo "ERROR: SAM 3.1 or its checkpoint is missing (slurm/sam3_setup.sbatch)"; exit 1; }
@@ -71,13 +73,14 @@ export PYTHONPATH=$SAM1K:$PYEXT:$SAM3:${PYTHONPATH:-} TMPDIR=$TMP
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 cd /opt/ros2_ws/src/daaam
 read -ra M <<< "$METHODS"; read -ra I <<< "$INTERVALS"
-python3 "$P/track_compare.py" "$CODA_ROOT" --seq "$SEQ" --first "$FIRST" --count "$COUNT" --boxes "$BOXES" \
+B=(); [ "$BOXES" = none ] || B=(--boxes "$BOXES")
+python3 "$P/track_compare.py" "$CODA_ROOT" --seq "$SEQ" --first "$FIRST" --count "$COUNT" "${B[@]}" \
     --out "$RUN_DIR/out" --sam-checkpoint checkpoints/sam2/sam2.1_hiera_base_plus.pt \
     --methods "${M[@]}" --intervals "${I[@]}"
 ' > "$RUN_DIR/compare.log" 2>&1
 RC=$?
 set -e
 echo "exit code $RC, wall time $(( ($(date +%s) - START) / 60 )) min"
-grep -E "annotated|FastSAM:|ms/frame|DONE|ERROR" "$RUN_DIR/compare.log" || true
+grep -E "annotated|FastSAM:|own masks|ms/frame|DONE|ERROR" "$RUN_DIR/compare.log" || true
 [ "$RC" = 0 ] || { tail -60 "$RUN_DIR/compare.log"; exit 1; }
 echo "DONE: $RUN_DIR, $(date)"

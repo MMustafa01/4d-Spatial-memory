@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline comparison of trackers for DAAAM's front end on a CODa clip (29 Dec 2026; SAM 3.1 and BoT-SORT without
-ReID added 31 Dec).
+ReID added 31 Dec; new scores 1 Jan 2027, so id scores of the first trial, job 29789151, are not comparable).
 
 Question: can FastSAM run on keyframes only, with a cheaper or better tracker carrying the masks in between,
 instead of FastSAM + BoT-SORT on every frame? TRACKGRAPH (arXiv 2609.31005) does this with DINOv3 features at a fixed
@@ -32,12 +32,25 @@ Output in --out (written after every run, so a timeout keeps the finished ones):
   results.csv     one row per method and interval:
       ms_per_frame = segment_ms (FastSAM, spread over all frames) + track_ms (tracker and keyframe matching)
       peak_gpu_gb: PyTorch only; what runs in TensorRT (FastSAM, BoT-SORT's CLIP) is not in it
+      cmc_ms (botsort methods): the part of track_ms that BoT-SORT spends on estimating the camera motion
       seg_recall, seg_iou: share of FastSAM's masks that some track covers with IoU >= 0.5, and the mean best IoU.
           Only frames between keyframes count for the keyframe methods, all frames for the botsort methods
-      for all / moving / static annotated objects (moving: the box centre travels > 1 m): objects, coverage (share
-      of the visible frames with a track on the object), switches, tracks_per_object, id_recall
-  per_frame.csv   costs and track count per frame          objects.csv   the scores per annotated object
+      held_recall, new_share (keyframe methods): seg_recall without the masks that are new, i.e. less than half in the
+          picture at the last keyframe (known from pose and depth), so nothing could have been carried; and their share
+      passed_on (botsort methods): tracks / FastSAM masks. BoT-SORT carries nothing, it only drops masks
+      for all / moving / static annotated objects (moving: of a class that can move, and ends > 1 m from its start).
+      A track is a part of an object if --part-share of its pixels are on it, and an object can have several parts:
+          cover        share of the object's visible pixels under its parts
+          cover_kept   the same --id-gap frames later, counting only parts that had the same number on it before
+          id_kept, id_jumped, id_drifted, id_gone: what became of the parts after --id-gap frames: still on the object,
+                       on another object, in the image but on no object, no longer there. Look at cover too: a method
+                       that holds few parts can still keep those few
+      The row "fastsam" has the cover of FastSAM's own masks on every frame: the most a tracker can reach
+  per_frame.csv   costs and track count per frame          objects.csv   the sums per annotated object
+  overlaps.csv    pixels of every track on every object, to compute the scores again with other thresholds
   overlay_<frame>.jpg   the same frame for every method    settings.json
+  parts_<frame>.jpg     left the visible pixels of the objects, right FastSAM's masks with their share on an object:
+                        coloured = part, grey = not
 Image loading is not timed. The first use of each model is a warm-up and not timed either.
 """
 import argparse
@@ -62,7 +75,7 @@ import track_core as tc
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 GROUPS = ("all", "moving", "static")
-SCORES = ("objects", "coverage", "switches", "tracks_per_object", "id_recall")
+SCORES = ("objects", "cover", "cover_kept", "outlines", "id_kept", "id_jumped", "id_drifted", "id_gone")
 
 
 def clock():
@@ -107,7 +120,7 @@ class Clip:
 
 def load_boxes(folder, seq, clip, max_range, min_pixels):
     """Visible pixels of every annotated object per clip frame (None: frame not annotated), and the moving ones."""
-    objects, path = [], {}
+    objects, path, cls = [], {}, {}
     for t in range(len(clip)):
         f = Path(folder) / f"3d_bbox_os1_{seq}_{clip.first + t}.json"
         if not f.exists():
@@ -117,14 +130,14 @@ def load_boxes(folder, seq, clip, max_range, min_pixels):
         for b in json.loads(f.read_text())["3dbbox"]:
             centre = clip.T_world_os1[t] @ [b["cX"], b["cY"], b["cZ"], 1.0]
             path.setdefault(b["instanceId"], []).append(centre[:3])
+            cls[b["instanceId"]] = b["classId"]
             px = tc.box_pixels(b, clip.depth[t], clip.K, clip.T_cam_os1, max_range)
             if px is not None and len(px) >= min_pixels:
                 seen[b["instanceId"]] = px
         objects.append(seen)
     if all(o is None for o in objects):
         sys.exit(f"ERROR: no 3d_bbox_os1_{seq}_<frame>.json for this clip in {folder}")
-    moving = {k for k, p in path.items() if np.linalg.norm(np.array(p) - p[0], axis=1).max() > 1.0}
-    return objects, moving
+    return objects, {k for k, p in path.items() if tc.moves(cls[k], p)}
 
 
 class Segments:
@@ -144,12 +157,21 @@ class Segments:
             self.dets.append(np.asarray(dets, np.float32).reshape(-1, 6))
             self.packed.append(np.packbits(masks.reshape(len(masks), -1), axis=1))
             self.lab.append(tc.paint(masks, range(1, len(masks) + 1), self.shape).astype(np.uint16))
+        self.clip, self.seen = clip, {}
         if not sum(len(d) for d in self.dets):      # the service logs errors and returns nothing instead of raising
             sys.exit("ERROR: FastSAM found nothing in the whole clip; see its log lines above")
 
     def masks(self, t):
         n = self.shape[0] * self.shape[1]
         return np.unpackbits(self.packed[t], axis=1, count=n).astype(bool).reshape(-1, *self.shape)
+
+    def known(self, k, t):
+        """Share of each mask of frame t (by its id in lab[t]) that was in the picture of keyframe k already."""
+        if (k, t) not in self.seen:
+            c, lab = self.clip, self.lab[t].ravel()
+            seen = tc.seen_before(c.depth[t], c.K, np.linalg.inv(c.T_world_cam[k]) @ c.T_world_cam[t])
+            self.seen[k, t] = np.bincount(lab, weights=seen.ravel()) / np.maximum(np.bincount(lab), 1)
+        return self.seen[k, t]
 
 
 # ---------------------------------------------------------------- propagation: call(k0, k1, lab) -> labs, ms
@@ -336,53 +358,73 @@ def run_botsort(clip, seg, cfg, with_reid, on_frame):
     from daaam.tracking import TrackingService
     tracker = TrackingService(dataclasses.replace(cfg.tracking, with_reid=with_reid))
     tracker.warmup()
+    cmc, estimate, spent = tracker.tracker.tracker.cmc, tracker.tracker.tracker.cmc.apply, []
+
+    def timed(*args, **kw):                          # runs on the CPU, so the GPU needs no synchronisation
+        t0 = time.perf_counter()
+        out = estimate(*args, **kw)
+        spent.append((time.perf_counter() - t0) * 1000)
+        return out
+    cmc.apply = timed
     for t, img in enumerate(clip.rgb):
+        spent.clear()
         t0 = clock()
         tracks = tracker.update(seg.dets[t], img)
         ms = (clock() - t0) * 1000
         tracks = [(int(x[4]), int(x[7])) for x in tracks if 0 <= int(x[7]) < len(seg.dets[t])]
         masks = seg.masks(t)
         lab = tc.paint([masks[m] for _, m in tracks], [i for i, _ in tracks], seg.shape)
-        on_frame(t, lab, False, seg.ms[t], ms)
+        on_frame(t, lab, False, seg.ms[t], ms, sum(spent))
 
 
 class Recorder:
     """Scores one run frame by frame, so that no label maps have to be kept."""
 
-    def __init__(self, seg, objects, gt_iou, keep):
-        self.seg, self.objects, self.keep = seg, objects, set(keep)
-        self.gt = tc.GroundTruthScore(gt_iou)
-        self.frames, self.kept, self.n = [], {}, np.zeros(3)
+    def __init__(self, seg, objects, parts, keep, carries):
+        self.seg, self.objects, self.keep, self.parts, self.carries = seg, objects, set(keep), parts, carries
+        self.frames, self.kept, self.n, self.key = [], {}, np.zeros(5), 0
 
-    def __call__(self, t, lab, key, seg_ms, track_ms):
-        self.frames.append((t, int(key), round(seg_ms, 2), round(track_ms, 2), len(np.unique(lab[lab > 0]))))
-        if not key:
-            self.n += tc.segment_agreement(lab, self.seg.lab[t])
+    def __call__(self, t, lab, key, seg_ms, track_ms, cmc_ms=None):
+        self.frames.append((t, int(key), round(seg_ms, 2), round(track_ms, 2), len(np.unique(lab[lab > 0])),
+                            len(self.seg.dets[t]), cmc_ms))
+        if key:
+            self.key = t
+        else:
+            ids, best = tc.segment_matches(lab, self.seg.lab[t])
+            old = self.seg.known(self.key, t)[ids] >= 0.5 if self.carries else np.zeros(len(ids), bool)
+            self.n += len(ids), (best >= 0.5).sum(), best.sum(), old.sum(), (best[old] >= 0.5).sum()
         if self.objects and self.objects[t] is not None:
-            self.gt.add(lab, self.objects[t])
+            self.parts.add(t, lab, self.objects[t])
         if t in self.keep:
             self.kept[t] = lab.astype(np.int32)
 
     def row(self, moving):
-        f = np.array(self.frames, float)
+        f = np.array([x[:6] for x in self.frames], float)
+        n, held, iou, old, old_held = self.n
         out = dict(ms_per_frame=(f[:, 2] + f[:, 3]).mean(), segment_ms=f[:, 2].mean(), track_ms=f[:, 3].mean(),
                    track_ms_median=np.median(f[:, 3]), track_ms_p90=np.percentile(f[:, 3], 90),
-                   tracks_per_frame=f[:, 4].mean(),
-                   seg_recall=self.n[1] / self.n[0] if self.n[0] else None,
-                   seg_iou=self.n[2] / self.n[0] if self.n[0] else None)
-        if self.objects:
-            every = set(self.gt.obs)
-            for g, names in zip(GROUPS, (every, every & moving, every - moving)):
-                s = self.gt.summary(names)
-                out.update({f"{g}_{k}": s[k] for k in SCORES})
-        return out
+                   cmc_ms=None if self.carries else np.mean([x[6] for x in self.frames]),
+                   tracks_per_frame=f[:, 4].mean(), seg_recall=held / n if n else None, seg_iou=iou / n if n else None,
+                   held_recall=old_held / old if old else None,
+                   new_share=1 - old / n if self.carries and n else None,
+                   passed_on=None if self.carries else f[:, 4].sum() / f[:, 5].sum())
+        return dict(out, **group_scores(self.parts, moving)) if self.objects else out
+
+
+def group_scores(parts, moving):
+    every, out = {r[1] for r in parts.table}, {}
+    for g, names in zip(GROUPS, (every, every & moving, every - moving)):
+        s = parts.summary(names)
+        out.update({f"{g}_{k}": s[k] for k in SCORES})
+    return out
 
 
 def overlay(img, lab, text, width=612):
-    ids = np.unique(lab)
-    colour = np.array([np.random.default_rng(int(i)).integers(40, 256, 3) for i in ids], np.uint8)
+    ids = np.unique(lab)                             # 0: left as it is, -1: grey
+    colour = np.array([[128] * 3 if i < 0 else np.random.default_rng(int(i)).integers(40, 256, 3) for i in ids],
+                      np.uint8)
     paint = colour[np.searchsorted(ids, lab)]
-    out = np.where(lab[..., None] > 0, (0.45 * img + 0.55 * paint).astype(np.uint8), img)
+    out = np.where(lab[..., None] != 0, (0.45 * img + 0.55 * paint).astype(np.uint8), img)
     out = cv2.resize(out, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_AREA)
     cv2.rectangle(out, (0, 0), (width, 26), (0, 0, 0), -1)
     cv2.putText(out, text, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
@@ -399,8 +441,38 @@ def write_overlays(out, clip, seg, panels, keep):
         cv2.imwrite(str(out / f"overlay_{clip.first + t}.jpg"), grid[..., ::-1])
 
 
+def write_parts(out, clip, seg, objects, parts, keep):
+    """Check of --part-share: the visible pixels of the objects next to FastSAM's masks."""
+    for t in keep:
+        if objects[t] is None:
+            continue
+        img, names = clip.rgb[t], sorted(objects[t])
+        boxes = np.zeros(img.shape[:2], np.int32)
+        for i, k in enumerate(names, 1):
+            boxes.ravel()[objects[t][k]] = i
+        lab, shown, text = seg.lab[t], np.zeros(img.shape[:2], np.int32), []
+        part_of = {m: k for k, (_, own) in parts.parts().get(t, {}).items() for m in own}
+        for _, k, _, m, on, area in (r for r in parts.table if r[0] == t and r[3] and r[4] >= 0.3 * r[5]):
+            if part_of.get(m, k) == k:
+                shown[lab == m] = names.index(k) + 1 if m in part_of else -1
+                text.append((lab == m, f"{100 * on / area:.0f}"))
+        tiles = [overlay(img, boxes, "objects (3D boxes + depth)"), overlay(img, shown, "FastSAM masks, % on object")]
+        scale = tiles[0].shape[1] / img.shape[1]
+        for mask, label in [(boxes == i, k) for i, k in enumerate(names, 1)]:
+            put(tiles[0], mask, label, scale)
+        for mask, label in text:
+            put(tiles[1], mask, label, scale)
+        cv2.imwrite(str(out / f"parts_{clip.first + t}.jpg"), np.hstack(tiles)[..., ::-1])
+
+
+def put(tile, mask, label, scale):
+    if mask.any():
+        y, x = (np.median(c) * scale for c in np.nonzero(mask))
+        cv2.putText(tile, label, (int(x) - 12, int(y)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1, cv2.LINE_AA)
+
+
 def write_csv(path, rows):
-    fields = list(dict.fromkeys(k for r in rows for k in r))
+    fields = list(dict.fromkeys(k for r in reversed(rows) for k in r))     # the last row has all columns in order
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
@@ -420,7 +492,10 @@ def parse_args(argv=None):
                    choices=[*BOTSORT, *PROPAGATORS])
     p.add_argument("--intervals", nargs="+", type=int, default=[6, 12, 24])
     p.add_argument("--match-iou", type=float, default=0.3, help="carried mask = new mask at a keyframe")
-    p.add_argument("--gt-iou", type=float, default=0.3, help="track = annotated object")
+    p.add_argument("--part-share", type=float, default=0.7, help="a track is a part of an object if this share of "
+                   "its pixels is on the object")
+    p.add_argument("--min-part", type=int, default=100, help="smallest part of an object in pixels")
+    p.add_argument("--id-gap", type=int, default=12, help="frames after which a part must still have its number")
     p.add_argument("--max-range", type=float, default=20.0, help="annotated objects up to this distance (m)")
     p.add_argument("--min-pixels", type=int, default=400, help="smallest visible part of an annotated object; "
                    "400 is DAAAM's own smallest mask on CODa")
@@ -469,7 +544,23 @@ def main(argv=None):
     keep = sorted({ends[i] for i in np.linspace(0, len(ends) - 1, min(a.overlays, len(ends))).round().astype(int)}) \
         if ends else []
 
-    results, frames, per_object, panels = [], [], [], {}
+    results, frames, per_object, raw, panels = [], [], [], [], {}
+
+    def add_raw(method, interval, parts):
+        raw.extend(dict(zip(("method", "interval", *parts.FIELDS), (method, interval, clip.first + r[0], *r[1:])))
+                   for r in parts.table)
+    new_parts = lambda: tc.PartScore(a.part_share, a.id_gap, a.min_part)
+    if objects:                                      # FastSAM's own masks: the cover no tracker can exceed
+        own = new_parts()
+        for t, o in enumerate(objects):
+            if o is not None:
+                own.add(t, seg.lab[t], o)
+        s = group_scores(own, moving)
+        results.append(dict(method="fastsam", interval=1, frames=len(clip),
+                            **{f"{g}_{k}": s[f"{g}_{k}"] for g in GROUPS for k in ("objects", "cover")}))
+        add_raw("fastsam", 1, own)
+        write_parts(a.out, clip, seg, objects, own, keep)
+        print(f"FastSAM's own masks cover {s['all_cover']:.2f} of the objects' pixels", flush=True)
     for method in a.methods:
         try:
             if DEV == "cuda":
@@ -482,7 +573,7 @@ def main(argv=None):
             for interval in [1] if carry is None else a.intervals:
                 if DEV == "cuda":
                     torch.cuda.reset_peak_memory_stats()
-                rec = Recorder(seg, objects, a.gt_iou, keep if interval in (1, gap) else [])
+                rec = Recorder(seg, objects, new_parts(), keep if interval in (1, gap) else [], carry is not None)
                 if carry is None:
                     run_botsort(clip, seg, cfg, BOTSORT[method], rec)
                 else:
@@ -492,21 +583,26 @@ def main(argv=None):
                 row["peak_gpu_gb"] = torch.cuda.max_memory_allocated() / 1e9 if DEV == "cuda" else None
                 results.append(row)
                 frames += [dict(method=method, interval=interval, frame=clip.first + t, keyframe=k, segment_ms=s,
-                                track_ms=m, tracks=n) for t, k, s, m, n in rec.frames]
+                                track_ms=m, tracks=n, fastsam_masks=d, cmc_ms=c)
+                           for t, k, s, m, n, d, c in rec.frames]
                 per_object += [dict(method=method, interval=interval, object=k, moving=int(k in moving), **r)
-                               for k, r in rec.gt.rows().items()]
+                               for k, r in rec.parts.rows().items()]
+                add_raw(method, interval, rec.parts)
                 if rec.kept:
                     panels[method if interval == 1 else f"{method}, FastSAM every {interval} frames"] = rec.kept
                 write_csv(a.out / "results.csv", results)
                 write_csv(a.out / "per_frame.csv", frames)
                 if per_object:
                     write_csv(a.out / "objects.csv", per_object)
+                    write_csv(a.out / "overlaps.csv", raw)
                 write_overlays(a.out, clip, seg, panels, keep)
                 show = lambda k: "-" if row.get(k) is None else f"{row[k]:.2f}"
                 print(f"{method:14s} every {interval:2d}: {row['ms_per_frame']:6.1f} ms/frame (tracker "
-                      f"{row['track_ms']:6.1f})  seg_recall {show('seg_recall')}  id_recall all {show('all_id_recall')} "
-                      f"moving {show('moving_id_recall')} static {show('static_id_recall')}  switches "
-                      f"{row.get('all_switches', '-')}", flush=True)
+                      f"{row['track_ms']:6.1f}, median {row['track_ms_median']:6.1f}, camera motion {show('cmc_ms')})  "
+                      f"seg_recall {show('seg_recall')}  held {show('held_recall')}  new {show('new_share')}  "
+                      f"passed on {show('passed_on')}  cover {show('all_cover')}  cover_kept {show('all_cover_kept')}  "
+                      f"id_kept all {show('all_id_kept')} moving {show('moving_id_kept')} "
+                      f"static {show('static_id_kept')}  jumped {show('all_id_jumped')}", flush=True)
             del carry
         except Exception as e:                       # keep the other methods; the exit code reports it
             traceback.print_exc()

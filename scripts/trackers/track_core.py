@@ -1,10 +1,10 @@
 """GPU-free part of the tracker comparison (track_compare.py): label maps, matching at keyframes, pose + depth
-warping, and the scores. Needs numpy and scipy only, so test_track_core.py runs on the laptop.
+warping, and the scores (rules for parts of objects, new outlines and moving objects: 1 Jan 2027). Needs numpy and
+scipy only, so test_track_core.py runs on the laptop.
 
 A label map is an [H, W] int32 image: 0 = no track, otherwise the track id of the pixel.
 """
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 
 
@@ -181,63 +181,117 @@ def box_pixels(b, depth, K, T_cam_os1, max_range=20.0, floor=0.1):
 
 # ---------------------------------------------------------------- scores
 
-def segment_agreement(lab, det_lab, thr=0.5):
-    """How well a label map reproduces FastSAM's own segments of the same frame: number of segments, number with
-    a track at IoU >= thr, sum of the best IoUs."""
+def seen_before(depth_t, K, T_k_t):
+    """Pixels of frame t that were already inside the picture of frame k (T_k_t: points of camera t -> camera k).
+
+    Only the field of view counts, not whether something stood in front in frame k. Pixels without depth (sky, far
+    away) are treated as infinitely far, so only the turn of the camera moves them."""
+    H, W = depth_t.shape
+    v, u = np.mgrid[0:H, 0:W]
+    far = depth_t <= 0
+    p = backproject(np.where(far, 1.0, depth_t), K, v, u) @ T_k_t[:3, :3].T + np.where(far[..., None], 0, T_k_t[:3, 3])
+    z = p[..., 2]
+    front = z > 0.05
+    z = np.where(front, z, 1.0)
+    x, y = p[..., 0] / z * K[0, 0] + K[0, 2], p[..., 1] / z * K[1, 1] + K[1, 2]
+    return front & (x >= 0) & (x <= W - 1) & (y >= 0) & (y <= H - 1)
+
+
+def segment_matches(lab, det_lab):
+    """For each of FastSAM's own segments of the same frame: its id and the best IoU any track has with it."""
     _, new, _, iou = overlaps(lab, det_lab)
-    best = iou.max(0) if iou.shape[0] else np.zeros(len(new))
-    return len(new), int((best >= thr).sum()), float(best.sum())
+    return new, iou.max(0) if iou.shape[0] else np.zeros(len(new))
 
 
-class GroundTruthScore:
-    """Follows every annotated object through the frames and records which track covers it.
+# Classes of CODa's 3D boxes that can move by themselves. Everything else never counts as moving.
+CAN_MOVE = {"Pedestrian", "Bike", "Motorcycle", "Scooter", "Skateboard", "Segway", "Horse", "Car", "Golf Cart",
+            "Truck", "Pickup Truck", "Delivery Truck", "Service Vehicle", "Utility Vehicle", "Bus"}
 
-    Per frame, a track and an object are paired one to one if the IoU of the track's mask with the object's
-    visible pixels (box_pixels) is at least thr."""
 
-    def __init__(self, thr=0.3):
-        self.thr, self.obs = thr, {}             # object id -> [track id or 0 per frame in which it is visible]
+def moves(cls, centres, dist=1.0, ends=5):
+    """Moving object: of a class that can move, and its box centre ends more than `dist` metres from where it began
+    (means of the first and last `ends` labels, because single labels jump while the robot turns)."""
+    p = np.asarray(centres, float)
+    n = min(ends, max(1, len(p) // 2))
+    return cls in CAN_MOVE and bool(np.linalg.norm(p[-n:].mean(0) - p[:n].mean(0)) > dist)
 
-    def add(self, lab, objects):
+
+class PartScore:
+    """Which tracks lie on which annotated object, and whether they keep their number.
+
+    FastSAM often splits an object (a person into head, backpack, jacket, trousers), so an object may have several
+    tracks. A track is a part of an object if at least `share` of its pixels are the object's visible pixels
+    (box_pixels) and it has at least `min_part` pixels. Identity compares frame t with frame t + gap, the same gap for
+    every method, for objects visible in both. `table` holds the raw overlaps, from which the scores can be computed
+    again with other thresholds (from_table)."""
+
+    FIELDS = ("frame", "object", "object_pixels", "track", "on_object", "track_pixels")
+
+    def __init__(self, share=0.7, gap=12, min_part=100):
+        self.share, self.gap, self.min_part = share, gap, min_part
+        self.table = []              # one row per frame, visible object and track touching it; track 0 = no track
+        self.present = {}            # frame -> ids of all tracks in the image
+
+    def add(self, t, lab, objects):
         """objects: {object id: flat pixel indices}."""
-        names = [k for k, px in objects.items() if len(px)]
-        if not names:
-            return
         flat = lab.ravel()
         area = np.bincount(flat)
-        found = [np.bincount(flat[objects[k]], minlength=len(area)) for k in names]
-        tracks = sorted({int(t) for f in found for t in np.flatnonzero(f)} - {0})
-        got = dict.fromkeys(names, 0)
-        if tracks:
-            iou = np.array([[f[t] / (len(objects[k]) + area[t] - f[t]) for t in tracks]
-                            for k, f in zip(names, found)])
-            for r, c in greedy(iou, self.thr):
-                got[names[r]] = tracks[c]
-        for k in names:
-            self.obs.setdefault(k, []).append(got[k])
+        self.present[t] = set(np.flatnonzero(area).tolist()) - {0}
+        for name, px in objects.items():
+            if len(px):
+                on = np.bincount(flat[px], minlength=len(area))
+                self.table += [(t, name, len(px), int(i), int(on[i]), int(area[i]) if i else 0)
+                               for i in sorted({0, *np.flatnonzero(on).tolist()})]
+
+    def parts(self):
+        """{frame: {object: (visible pixels, {track: its pixels on the object})}}; a track belongs to one object."""
+        size, best = {}, {}
+        for t, name, visible, i, on, area in self.table:
+            size.setdefault(t, {})[name] = visible
+            if i and area >= self.min_part and on >= self.share * area and on > best.get((t, i), (None, 0))[1]:
+                best[t, i] = name, on
+        out = {t: {k: (n, {}) for k, n in objs.items()} for t, objs in size.items()}
+        for (t, i), (name, on) in best.items():
+            out[t][name][1][i] = on
+        return out
 
     def rows(self):
-        """Per object: frames visible, frames covered by a track, track changes, number of different tracks."""
-        out = {}
-        for k, seq in self.obs.items():
-            hit = [t for t in seq if t]
-            out[k] = dict(visible=len(seq), covered=len(hit), tracks=len(set(hit)),
-                          switches=sum(a != b for a, b in zip(hit, hit[1:])))
+        """Sums per object. visible: frames; cover: share of its visible pixels under its parts, summed over frames;
+        tracks: different numbers; pairs: frames t with t + gap also visible; outlines: parts at t of those pairs, of
+        which kept (still on this object), jumped (now on another object), drifted (still in the image, but on no
+        object), gone; cover_kept: share of its pixels at t + gap under parts that were on it at t with the same
+        number, summed over pairs."""
+        parts, out, used = self.parts(), {}, {}
+        for t, objs in parts.items():
+            later = parts.get(t + self.gap, {})
+            owner = {i: k for k, (_, own) in later.items() for i in own}
+            for name, (visible, own) in objs.items():
+                r = out.setdefault(name, dict.fromkeys(
+                    ("visible", "cover", "tracks", "pairs", "outlines", "kept", "jumped", "drifted", "gone",
+                     "cover_kept"), 0))
+                r["visible"] += 1
+                r["cover"] += sum(own.values()) / visible
+                used.setdefault(name, set()).update(own)
+                if name not in later:
+                    continue
+                r["pairs"] += 1
+                r["outlines"] += len(own)
+                for i in own:
+                    r["kept" if owner.get(i) == name else "jumped" if i in owner else
+                      "drifted" if i in self.present[t + self.gap] else "gone"] += 1
+                size, parts_later = later[name]
+                r["cover_kept"] += sum(n for i, n in parts_later.items() if i in own) / size
+        for name, r in out.items():
+            r["tracks"] = len(used[name])
         return out
 
     def summary(self, names=None):
-        """Totals over the objects in names (default all). id_recall: share of the visible frames in which an object
-        is covered by its one assigned track (best one-to-one assignment over the clip, the recall half of IDF1)."""
-        rows = {k: r for k, r in self.rows().items() if names is None or k in names}
-        vis = sum(r["visible"] for r in rows.values())
-        if not vis:
-            return dict(objects=0, visible=0, coverage=None, switches=0, tracks_per_object=None, id_recall=None)
-        tracks = sorted({t for k in rows for t in self.obs[k] if t})
-        hits = 0
-        if tracks:
-            m = np.array([[self.obs[k].count(t) for t in tracks] for k in rows])
-            hits = int(m[linear_sum_assignment(-m)].sum())
-        seen = [r["tracks"] for r in rows.values() if r["tracks"]]
-        return dict(objects=len(rows), visible=vis, coverage=sum(r["covered"] for r in rows.values()) / vis,
-                    switches=sum(r["switches"] for r in rows.values()),
-                    tracks_per_object=float(np.mean(seen)) if seen else None, id_recall=hits / vis)
+        """Over the objects in names (default all): mean cover per visible frame, mean cover_kept per pair, and the
+        shares of outlines that were kept, jumped, drifted or are gone."""
+        rows = [r for k, r in self.rows().items() if names is None or k in names]
+        total = {f: sum(r[f] for r in rows) for f in ("visible", "cover", "pairs", "outlines", "kept", "jumped",
+                                                       "drifted", "gone", "cover_kept")}
+        per = lambda f, n: total[f] / total[n] if total[n] else None
+        return dict(objects=len(rows), cover=per("cover", "visible"), cover_kept=per("cover_kept", "pairs"),
+                    outlines=total["outlines"],
+                    **{f"id_{f}": per(f, "outlines") for f in ("kept", "jumped", "drifted", "gone")})
