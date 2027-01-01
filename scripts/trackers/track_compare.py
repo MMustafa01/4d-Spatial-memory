@@ -17,6 +17,10 @@ Methods (--methods), all fed by the same FastSAM masks:
   sam21     the same weights without windows = the official SAM 2.1 tracker (optional, slower)
   sam31     SAM 3.1's own multi-object tracker (Object Multiplex), prompted with the FastSAM masks; no text prompt, its
             detector is not run
+  vimo      VimoTracker-Fast (CompVis, arXiv 2612.13468): 512 points placed inside the FastSAM masks are followed, and
+            every mask moves with its points (point_masks.py); float16, compiled
+  vimo_1024 the same with 1,024 points; vimo_fp32: 512 points in float32 and not compiled, to check the accuracy of
+            float16 (its time does not count)
 All but the two botsort methods run at every keyframe interval in --intervals. At a keyframe the carried masks are
 matched with the new FastSAM masks (track_core.run_keyframed).
 
@@ -26,7 +30,8 @@ matched with the new FastSAM masks (track_core.run_keyframed).
 $CODA_ROOT is a folder as DAAAM reads it (2d_rect, 3d_raw_estimated, calibrations with the _undist files, poses,
 timestamps), --boxes the folder with CODa's 3d_bbox_os1_<seq>_<frame>.json files. Without --boxes there are no
 identity scores. Needs the DAAAM image; dino: timm; sam1k, sam21: the sam1k and sam2 packages; sam31: the sam3
-package and its checkpoint in the Hugging Face cache (slurm/sam3_setup.sbatch on feature/sam3-masklets).
+package and its checkpoint in the Hugging Face cache (slurm/sam3_setup.sbatch on feature/sam3-masklets); vimo: the
+vimo package and $VIMO_WEIGHTS (scripts/trackers/get_vimo.sh).
 
 Output in --out (written after every run, so a timeout keeps the finished ones):
   results.csv     one row per method and interval:
@@ -51,6 +56,9 @@ Output in --out (written after every run, so a timeout keeps the finished ones):
   overlay_<frame>.jpg   the same frame for every method    settings.json
   parts_<frame>.jpg     left the visible pixels of the objects, right FastSAM's masks with their share on an object:
                         coloured = part, grey = not
+  points.csv (vimo methods)   per frame and track: its area in the keyframe, points placed, points visible, and how the
+                        mask was moved (affine, similar, shift, none)
+  saved/ (--save-labels)   images, label maps and points of every frame, for visualize.py
 Image loading is not timed. The first use of each model is a warm-up and not timed either.
 """
 import argparse
@@ -348,7 +356,57 @@ class Sam31:
         return labs, ms
 
 
-PROPAGATORS = dict(warp=Warp, dino=Dino, sam1k=Sam, sam21=lambda clip, a: Sam(clip, a, classes=[64]), sam31=Sam31)
+class Vimo:
+    """VimoTracker-Fast: follows points placed in the keyframe's masks, and every mask moves with its points.
+
+    The model sees one frame at a time, at 256 x 256, and carries a state from frame to frame. It takes points only
+    with its first frame, so every keyframe starts anew, as in Sam. The loop is FastTracker._track of vimo-tracker
+    @ 6116265, opened up to get each frame's result and time. Resizing the image is timed."""
+    SIZE = 256
+
+    def __init__(self, clip, a, points=512, half=True, compiled=True):
+        import point_masks
+        from vimo import load
+        from vimo.tracker import resize
+        self.pm, self.resize, self.clip, self.points, self.half = point_masks, resize, clip, points, half
+        self.model = load("fast", device=DEV, compile=compiled).model
+        H, W = clip.rgb[0].shape[:2]
+        self.scale = np.array([self.SIZE / W, self.SIZE / H], np.float32)
+        self.log = []                                # one dict per carried frame, for points.csv and visualize.py
+
+    def follow(self, img, state, query=None):
+        """One frame: points (x, y) in image pixels, whether each is visible, and the new state."""
+        x = self.resize(torch.from_numpy(img).to(DEV)[None].float(), (self.SIZE, self.SIZE)) / 127.5 - 1
+        yx, _, visible, state = self.model(x[None], query_points=query, state=state)
+        return yx[0, 0].float().flip(-1).cpu().numpy() / self.scale, (visible[0, 0, :, 0] > 0).cpu().numpy(), state
+
+    @torch.no_grad()
+    def __call__(self, k0, k1, lab):
+        labs, ms = [], []
+        with torch.autocast(DEV, dtype=torch.float16, enabled=self.half and DEV == "cuda"):
+            t0 = clock()
+            start, owner = self.pm.place_points(lab, self.points)
+            masks = self.pm.Masks(lab)
+            yx = torch.from_numpy((start * self.scale)[:, ::-1].copy()).to(DEV)
+            query = torch.cat([torch.zeros_like(yx[:, :1]), yx], 1)[None]          # (frame 0, y, x)
+            _, _, state = self.follow(self.clip.rgb[k0], None, query)
+            for t in range(k0 + 1, k1 + 1):
+                m0 = clock()
+                now, visible, state = self.follow(self.clip.rgb[t], state)
+                m1 = clock()
+                moved, rows = masks.move(start, now, visible, owner)
+                labs.append(moved)
+                t1 = clock()
+                ms.append((t1 - t0) * 1000)          # placing the points counts for the first frame after the keyframe
+                self.log.append(dict(keyframe=k0, frame=t, start=start, now=now, visible=visible, owner=owner,
+                                     rows=rows, model_ms=(m1 - m0) * 1000))
+                t0 = clock()
+        return labs, ms
+
+
+PROPAGATORS = dict(warp=Warp, dino=Dino, sam1k=Sam, sam21=lambda clip, a: Sam(clip, a, classes=[64]), sam31=Sam31,
+                   vimo=Vimo, vimo_1024=lambda clip, a: Vimo(clip, a, points=1024),
+                   vimo_fp32=lambda clip, a: Vimo(clip, a, half=False, compiled=False))
 BOTSORT = dict(botsort=True, botsort_noreid=False)      # FastSAM on every frame; value: with_reid
 
 
@@ -380,7 +438,8 @@ def run_botsort(clip, seg, cfg, with_reid, on_frame):
 class Recorder:
     """Scores one run frame by frame, so that no label maps have to be kept."""
 
-    def __init__(self, seg, objects, parts, keep, carries):
+    def __init__(self, seg, objects, parts, keep, carries, save=False):
+        self.save, self.labels = save, []
         self.seg, self.objects, self.keep, self.parts, self.carries = seg, objects, set(keep), parts, carries
         self.frames, self.kept, self.n, self.key = [], {}, np.zeros(5), 0
 
@@ -397,6 +456,8 @@ class Recorder:
             self.parts.add(t, lab, self.objects[t])
         if t in self.keep:
             self.kept[t] = lab.astype(np.int32)
+        if self.save:
+            self.labels.append(lab.astype(np.uint16))
 
     def row(self, moving):
         f = np.array([x[:6] for x in self.frames], float)
@@ -471,6 +532,21 @@ def put(tile, mask, label, scale):
         cv2.putText(tile, label, (int(x) - 12, int(y)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1, cv2.LINE_AA)
 
 
+def save_clip(out, clip, seg, objects):
+    """Images, FastSAM's masks and the annotated objects of every frame, for visualize.py."""
+    out.mkdir(exist_ok=True)
+    for t, img in enumerate(clip.rgb):
+        cv2.imwrite(str(out / f"{clip.first + t}.jpg"), img[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])
+    np.savez_compressed(out / "labels_fastsam_1.npz", labels=np.stack(seg.lab))
+    if objects:
+        names = sorted({k for o in objects if o for k in o})
+        maps = np.zeros((len(clip), *seg.shape), np.uint16)
+        for t, o in enumerate(objects):
+            for k, px in (o or {}).items():
+                maps[t].ravel()[px] = names.index(k) + 1
+        np.savez_compressed(out / "objects.npz", labels=maps, names=names)
+
+
 def write_csv(path, rows):
     fields = list(dict.fromkeys(k for r in reversed(rows) for k in r))     # the last row has all columns in order
     with open(path, "w", newline="") as f:
@@ -511,6 +587,7 @@ def parse_args(argv=None):
     p.add_argument("--sam31-eager", action="store_true", help="do not compile SAM 3.1's image encoder (slower)")
     p.add_argument("--overlay-interval", type=int, default=12, help="interval shown in the overlays")
     p.add_argument("--overlays", type=int, default=6, help="number of overlay frames")
+    p.add_argument("--save-labels", action="store_true", help="keep every frame's label maps and points (short clips)")
     a = p.parse_args(argv)
     if min(a.intervals) < 2:
         p.error("--intervals must be >= 2 (1 is FastSAM on every frame)")
@@ -544,7 +621,9 @@ def main(argv=None):
     keep = sorted({ends[i] for i in np.linspace(0, len(ends) - 1, min(a.overlays, len(ends))).round().astype(int)}) \
         if ends else []
 
-    results, frames, per_object, raw, panels = [], [], [], [], {}
+    if a.save_labels:
+        save_clip(a.out / "saved", clip, seg, objects)
+    results, frames, per_object, raw, points, panels = [], [], [], [], [], {}
 
     def add_raw(method, interval, parts):
         raw.extend(dict(zip(("method", "interval", *parts.FIELDS), (method, interval, clip.first + r[0], *r[1:])))
@@ -573,13 +652,29 @@ def main(argv=None):
             for interval in [1] if carry is None else a.intervals:
                 if DEV == "cuda":
                     torch.cuda.reset_peak_memory_stats()
-                rec = Recorder(seg, objects, new_parts(), keep if interval in (1, gap) else [], carry is not None)
+                rec = Recorder(seg, objects, new_parts(), keep if interval in (1, gap) else [], carry is not None,
+                               a.save_labels)
+                log = getattr(carry, "log", [])
+                log.clear()                          # of the warm-up or the last interval
                 if carry is None:
                     run_botsort(clip, seg, cfg, BOTSORT[method], rec)
                 else:
                     tc.run_keyframed(len(clip), interval, lambda t: (seg.masks(t), seg.ms[t]), carry, a.match_iou,
                                      rec, clock)
                 row = dict(method=method, interval=interval, frames=len(rec.frames), **rec.row(moving))
+                if log:
+                    row["model_ms"] = float(np.mean([x["model_ms"] for x in log]))
+                    points += [dict(method=method, interval=interval, frame=clip.first + x["frame"],
+                                    keyframe=clip.first + x["keyframe"], track=i, area=area, points=n, visible=v,
+                                    moved=kind) for x in log for i, area, n, v, kind in x["rows"]]
+                    write_csv(a.out / "points.csv", points)
+                if a.save_labels:
+                    name = f"{method}_{interval}.npz"
+                    np.savez_compressed(a.out / "saved" / f"labels_{name}", labels=np.stack(rec.labels))
+                    if log:
+                        np.savez_compressed(a.out / "saved" / f"points_{name}", **{
+                            k: np.stack([x[k] for x in log])
+                            for k in ("keyframe", "frame", "start", "now", "visible", "owner")})
                 row["peak_gpu_gb"] = torch.cuda.max_memory_allocated() / 1e9 if DEV == "cuda" else None
                 results.append(row)
                 frames += [dict(method=method, interval=interval, frame=clip.first + t, keyframe=k, segment_ms=s,
@@ -598,7 +693,8 @@ def main(argv=None):
                 write_overlays(a.out, clip, seg, panels, keep)
                 show = lambda k: "-" if row.get(k) is None else f"{row[k]:.2f}"
                 print(f"{method:14s} every {interval:2d}: {row['ms_per_frame']:6.1f} ms/frame (tracker "
-                      f"{row['track_ms']:6.1f}, median {row['track_ms_median']:6.1f}, camera motion {show('cmc_ms')})  "
+                      f"{row['track_ms']:6.1f}, median {row['track_ms_median']:6.1f}, camera motion {show('cmc_ms')}, "
+                      f"point model {show('model_ms')})  "
                       f"seg_recall {show('seg_recall')}  held {show('held_recall')}  new {show('new_share')}  "
                       f"passed on {show('passed_on')}  cover {show('all_cover')}  cover_kept {show('all_cover_kept')}  "
                       f"id_kept all {show('all_id_kept')} moving {show('moving_id_kept')} "
