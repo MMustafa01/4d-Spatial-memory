@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline comparison of trackers for DAAAM's front end on a CODa clip (29 Dec 2026).
+"""Offline comparison of trackers for DAAAM's front end on a CODa clip (29 Dec 2026; SAM 3.1 and BoT-SORT without
+ReID added 31 Dec).
 
 Question: can FastSAM run on keyframes only, with a cheaper or better tracker carrying the masks in between,
 instead of FastSAM + BoT-SORT on every frame? TRACKGRAPH (arXiv 2609.31005) does this with DINOv3 features at a fixed
@@ -8,27 +9,31 @@ and BoT-SORT services are called with its own config, nothing is captioned and n
 
 Methods (--methods), all fed by the same FastSAM masks:
   botsort   DAAAM's tracker: FastSAM and BoT-SORT on every frame (the reference)
+  botsort_noreid   the same without the CLIP appearance features (with_reid: false), so boxes and motion only
   warp      no network: masks moved with the known poses and depth, assuming a static scene (CPU, numpy)
   dino      masks carried by DINOv3 patch similarity (TRACKGRAPH's idea; it does not publish the settings of this
             step, so the ones of DINO's video segmentation test are used)
   sam1k     SAM 2.1 B+ with SAM1K's windowed attention, prompted with the FastSAM masks
   sam21     the same weights without windows = the official SAM 2.1 tracker (optional, slower)
-All but botsort run at every keyframe interval in --intervals. At a keyframe the carried masks are matched with the
-new FastSAM masks (track_core.run_keyframed).
+  sam31     SAM 3.1's own multi-object tracker (Object Multiplex), prompted with the FastSAM masks; no text prompt, its
+            detector is not run
+All but the two botsort methods run at every keyframe interval in --intervals. At a keyframe the carried masks are
+matched with the new FastSAM masks (track_core.run_keyframed).
 
   python3 track_compare.py $CODA_ROOT --seq 4 --first 6630 --count 400 --boxes $BOXES --out DIR \\
       --sam-checkpoint sam2.1_hiera_base_plus.pt
 
 $CODA_ROOT is a folder as DAAAM reads it (2d_rect, 3d_raw_estimated, calibrations with the _undist files, poses,
 timestamps), --boxes the folder with CODa's 3d_bbox_os1_<seq>_<frame>.json files. Without --boxes there are no
-identity scores. Needs the DAAAM image; dino: timm; sam1k, sam21: the sam1k and sam2 packages.
+identity scores. Needs the DAAAM image; dino: timm; sam1k, sam21: the sam1k and sam2 packages; sam31: the sam3
+package and its checkpoint in the Hugging Face cache (slurm/sam3_setup.sbatch on feature/sam3-masklets).
 
 Output in --out (written after every run, so a timeout keeps the finished ones):
   results.csv     one row per method and interval:
       ms_per_frame = segment_ms (FastSAM, spread over all frames) + track_ms (tracker and keyframe matching)
-      peak_gpu_gb: PyTorch only; FastSAM's TensorRT memory is not in it
+      peak_gpu_gb: PyTorch only; what runs in TensorRT (FastSAM, BoT-SORT's CLIP) is not in it
       seg_recall, seg_iou: share of FastSAM's masks that some track covers with IoU >= 0.5, and the mean best IoU.
-          Only frames between keyframes count for the keyframe methods, all frames for botsort
+          Only frames between keyframes count for the keyframe methods, all frames for the botsort methods
       for all / moving / static annotated objects (moving: the box centre travels > 1 m): objects, coverage (share
       of the visible frames with a track on the object), switches, tracks_per_object, id_recall
   per_frame.csv   costs and track count per frame          objects.csv   the scores per annotated object
@@ -37,6 +42,8 @@ Image loading is not timed. The first use of each model is a warm-up and not tim
 """
 import argparse
 import csv
+import dataclasses
+import gc
 import json
 import os
 import shutil
@@ -252,14 +259,82 @@ class Sam:
             shutil.rmtree(tmp)
 
 
-PROPAGATORS = dict(warp=Warp, dino=Dino, sam1k=Sam, sam21=lambda clip, a: Sam(clip, a, classes=[64]))
+class Sam31:
+    """SAM 3.1's multi-object tracker, started from the keyframe's masks; every keyframe starts anew, as in Sam.
+
+    SAM 3.1's public API takes text or points only. Its text detector hands masks to the tracker with add_new_masks
+    (Sam3MultiplexBase._tracker_add_new_objects, facebookresearch/sam3 @ 8a0d491); this class does the same with the
+    given masks. The image encoder runs once per frame and the detector never. Resizing the image is timed.
+    """
+    SIZE = 1008
+
+    def __init__(self, clip, a):
+        from sam3.model_builder import build_sam3_predictor
+        self.clip = clip
+        # Same options as in scripts/sam3/masklets.py (feature/sam3-masklets), which ran on Marvin.
+        model = build_sam3_predictor(version="sam3.1", compile=False, use_fa3=False).model
+        self.tracker, self.encoder = model.tracker, model.detector.backbone.vision_backbone
+        # The tracker's constructor switches on bfloat16 autocast for the whole process and leaves it on; switch it off,
+        # or the methods after this one would run with it.
+        self.tracker.bf16_context.__exit__(None, None, None)
+        del model                                    # text encoder and detector are not needed
+        gc.collect()
+        torch.cuda.empty_cache()
+        if not a.sam31_eager:                        # SAM1K compiles its image encoder the same way
+            self.encoder.forward = torch.compile(self.encoder.forward, mode="max-autotune-no-cudagraphs")
+
+    def features(self, img):
+        """The tracker's input for one frame, as Sam3MultiplexBase.run_backbone_and_detection builds it."""
+        from sam3.model.data_misc import NestedTensor
+        x = torch.from_numpy(img).to(DEV).permute(2, 0, 1)[None].float() / 255
+        x = torch.nn.functional.interpolate(x, (self.SIZE, self.SIZE), mode="bilinear", antialias=True) * 2 - 1
+        _, _, inter, inter_pos, prop, prop_pos = self.encoder(x, need_sam3_out=False)
+        out = {}
+        for key, maps, pos, decoder in (("interactive", inter, inter_pos, self.tracker.interactive_sam_mask_decoder),
+                                        ("sam2_backbone_out", prop, prop_pos, self.tracker.sam_mask_decoder)):
+            f = [decoder.conv_s0(maps[0].tensors), decoder.conv_s1(maps[1].tensors), maps[2].tensors]
+            out[key] = dict(vision_features=f[-1], vision_mask=None, vision_pos_enc=pos,
+                            backbone_fpn=[NestedTensor(m, None) for m in f])
+        return x, out
+
+    def __call__(self, k0, k1, lab):
+        ids = [int(i) for i in np.unique(lab) if i > 0]
+        if not ids:
+            return [np.zeros_like(lab)] * (k1 - k0), [0.0] * (k1 - k0)
+        labs, ms, tr = [], [], self.tracker
+        with torch.inference_mode(), torch.autocast(DEV, dtype=torch.bfloat16):
+            t0 = clock()
+            ids_t = torch.as_tensor(ids, device=DEV)
+            masks = (torch.as_tensor(lab, device=DEV)[None] == ids_t[:, None, None]).float()
+            masks = torch.nn.functional.interpolate(masks[None], (tr.input_mask_size,) * 2, mode="bilinear")[0] > 0.5
+            cache = {0: self.features(self.clip.rgb[k0])}
+            state = tr.init_state(video_height=lab.shape[0], video_width=lab.shape[1], num_frames=k1 - k0 + 1,
+                                  cached_features=cache)
+            tr.add_new_masks(inference_state=state, frame_idx=0, obj_ids=ids, masks=masks, add_mask_to_memory=True)
+            tr.propagate_in_video_preflight(state, run_mem_encoder=True)
+            for j in range(1, k1 - k0 + 1):
+                cache.pop(j - 1)
+                cache[j] = self.features(self.clip.rgb[k0 + j])
+                (_, got, _, logits, _), = tr.propagate_in_video(state, start_frame_idx=j, max_frame_num_to_track=0,
+                                                                reverse=False, tqdm_disable=True)
+                assert got == ids, "SAM 3.1 changed the order of the objects"
+                best, at = logits[:, 0].max(0)       # one object per pixel, 0 where no object is positive
+                labs.append(torch.where(best > 0, ids_t[at], 0).cpu().numpy().astype(np.int32))
+                t1 = clock()
+                ms.append((t1 - t0) * 1000)          # the keyframe's features and prompt count for the first frame
+                t0 = t1
+        return labs, ms
+
+
+PROPAGATORS = dict(warp=Warp, dino=Dino, sam1k=Sam, sam21=lambda clip, a: Sam(clip, a, classes=[64]), sam31=Sam31)
+BOTSORT = dict(botsort=True, botsort_noreid=False)      # FastSAM on every frame; value: with_reid
 
 
 # ---------------------------------------------------------------- runs
 
-def run_botsort(clip, seg, cfg, on_frame):
+def run_botsort(clip, seg, cfg, with_reid, on_frame):
     from daaam.tracking import TrackingService
-    tracker = TrackingService(cfg.tracking)
+    tracker = TrackingService(dataclasses.replace(cfg.tracking, with_reid=with_reid))
     tracker.warmup()
     for t, img in enumerate(clip.rgb):
         t0 = clock()
@@ -341,8 +416,8 @@ def parse_args(argv=None):
     p.add_argument("--boxes", help="folder with 3d_bbox_os1_<seq>_<frame>.json")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--config", help="DAAAM pipeline config (default: DAAAM's config/pipeline_config_coda.yaml)")
-    p.add_argument("--methods", nargs="+", default=["botsort", "warp", "dino", "sam1k"],
-                   choices=["botsort", *PROPAGATORS])
+    p.add_argument("--methods", nargs="+", default=["botsort", "botsort_noreid", "warp", "dino", "sam1k", "sam31"],
+                   choices=[*BOTSORT, *PROPAGATORS])
     p.add_argument("--intervals", nargs="+", type=int, default=[6, 12, 24])
     p.add_argument("--match-iou", type=float, default=0.3, help="carried mask = new mask at a keyframe")
     p.add_argument("--gt-iou", type=float, default=0.3, help="track = annotated object")
@@ -358,6 +433,7 @@ def parse_args(argv=None):
     p.add_argument("--dino-temperature", type=float, default=0.1)
     p.add_argument("--dino-random", action="store_true", help="untrained weights, for tests only")
     p.add_argument("--sam-checkpoint", help="sam2.1_hiera_base_plus.pt")
+    p.add_argument("--sam31-eager", action="store_true", help="do not compile SAM 3.1's image encoder (slower)")
     p.add_argument("--overlay-interval", type=int, default=12, help="interval shown in the overlays")
     p.add_argument("--overlays", type=int, default=6, help="number of overlay frames")
     a = p.parse_args(argv)
@@ -399,7 +475,7 @@ def main(argv=None):
             if DEV == "cuda":
                 torch.cuda.empty_cache()
             carry = None
-            if method != "botsort":
+            if method not in BOTSORT:
                 carry = PROPAGATORS[method](clip, a)
                 first = tc.paint(seg.masks(0), range(1, len(seg.dets[0]) + 1), seg.shape)
                 carry(0, min(max(a.intervals), len(clip) - 1), first)              # warm-up
@@ -408,7 +484,7 @@ def main(argv=None):
                     torch.cuda.reset_peak_memory_stats()
                 rec = Recorder(seg, objects, a.gt_iou, keep if interval in (1, gap) else [])
                 if carry is None:
-                    run_botsort(clip, seg, cfg, rec)
+                    run_botsort(clip, seg, cfg, BOTSORT[method], rec)
                 else:
                     tc.run_keyframed(len(clip), interval, lambda t: (seg.masks(t), seg.ms[t]), carry, a.match_iou,
                                      rec, clock)
@@ -427,7 +503,7 @@ def main(argv=None):
                     write_csv(a.out / "objects.csv", per_object)
                 write_overlays(a.out, clip, seg, panels, keep)
                 show = lambda k: "-" if row.get(k) is None else f"{row[k]:.2f}"
-                print(f"{method:8s} every {interval:2d}: {row['ms_per_frame']:6.1f} ms/frame (tracker "
+                print(f"{method:14s} every {interval:2d}: {row['ms_per_frame']:6.1f} ms/frame (tracker "
                       f"{row['track_ms']:6.1f})  seg_recall {show('seg_recall')}  id_recall all {show('all_id_recall')} "
                       f"moving {show('moving_id_recall')} static {show('static_id_recall')}  switches "
                       f"{row.get('all_switches', '-')}", flush=True)
